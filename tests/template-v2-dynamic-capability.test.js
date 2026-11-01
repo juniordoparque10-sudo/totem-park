@@ -68,6 +68,68 @@ test("reconhece Android V58 a V63 legítimo somente na tela canário com binding
   assert.equal(supportsDynamicTemplatesV2({ ...canary, capabilities:{ ...capability, templatesV2:false } }), false);
 });
 
+test("reconhece V70 oficial vinculada sem depender da antiga tela canário", () => {
+  const screen = {
+    id:"teste-2",
+    clientId:"eCd1q9Dq1SMr9D5FlKN8",
+    connectedDeviceId:"official-v70-device",
+    capabilities:{
+      deviceId:"official-v70-device",
+      platform:"ANDROID",
+      packageName:"br.com.parksolutions.totempark",
+      versionCode:70,
+      playlistItemNavigation:true,
+      templatesV2:true,
+      templatesV2DynamicPhase1:true,
+    },
+    playerBinding:{
+      status:"ACTIVE",
+      clientId:"eCd1q9Dq1SMr9D5FlKN8",
+      screenId:"teste-2",
+      deviceId:"official-v70-device",
+    },
+  };
+
+  assert.equal(supportsDynamicTemplatesV2(screen), true);
+  const media = { id:"media-1", type:"image" };
+  const template = { id:"template-1", templateType:"market-premium" };
+  assert.equal(getDynamicPlaylistCapability([media, template], [screen]).allowed, true, "inclusão V2");
+  assert.equal(getDynamicPlaylistCapability([template, media], [screen]).allowed, true, "reordenação V2");
+  assert.equal(getDynamicPlaylistCapability([media], [screen]).allowed, true, "remoção V2 e playlist comum");
+  assert.equal(supportsDynamicTemplatesV2({ ...screen, capabilities:{ ...screen.capabilities, versionCode:69 } }), false);
+  assert.equal(supportsDynamicTemplatesV2({ ...screen, capabilities:{ ...screen.capabilities, templatesV2DynamicPhase1:false } }), false);
+  assert.equal(supportsDynamicTemplatesV2({ ...screen, playerBinding:{ ...screen.playerBinding, status:"REVOKED" } }), false);
+  assert.equal(supportsDynamicTemplatesV2({ ...screen, connectedDeviceId:"other-device" }), false);
+});
+
+test("reconhece V70 experimental somente quando preserva o contrato canário completo", () => {
+  const screen = {
+    id:"wKJY9pGe2U4p2QtehHTW",
+    clientId:"eCd1q9Dq1SMr9D5FlKN8",
+    connectedDeviceId:"experimental-v70-device",
+    templatesV2TestMode:true,
+    capabilities:{
+      deviceId:"experimental-v70-device",
+      platform:"ANDROID",
+      packageName:"br.com.parksolutions.totempark.player.rcsecurelink",
+      versionCode:70,
+      playlistItemNavigation:true,
+      templatesV2:true,
+      templatesV2DynamicPhase1:true,
+    },
+    playerBinding:{
+      status:"ACTIVE",
+      clientId:"eCd1q9Dq1SMr9D5FlKN8",
+      screenId:"wKJY9pGe2U4p2QtehHTW",
+      deviceId:"experimental-v70-device",
+    },
+  };
+
+  assert.equal(supportsDynamicTemplatesV2(screen), true);
+  assert.equal(supportsDynamicTemplatesV2({ ...screen, templatesV2TestMode:false }), false);
+  assert.equal(supportsDynamicTemplatesV2({ ...screen, id:"other-screen", playerBinding:{ ...screen.playerBinding, screenId:"other-screen" } }), false);
+});
+
 test("Web aceita binding ACTIVE equivalente quando connectedDeviceId ainda não foi persistido", () => {
   const screen = {
     id:"YAvBMn9ufEMSCrQpgstC",
