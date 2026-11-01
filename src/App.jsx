@@ -33,7 +33,7 @@ import { deriveMediaCacheState, finalizeCompletedMediaCache } from "./player-cac
 import { formatScheduledPlaylistSummary } from "./portal-schedule-presentation";
 import { buildScheduleSnapshot, consumeScheduleNotice, getNextScheduleBoundaryDelay, getScheduleEndingDelay, getScheduleFingerprint, getScheduleNotice, getScheduleOccurrenceKey, selectActiveScheduledPlaylist } from "./player-schedule-v62";
 import PlayerScheduleNotice from "./PlayerScheduleNotice";
-import { getClientDashboardDestination, shouldShowClientDashboardCardsInitially } from "./client-dashboard-navigation";
+import { alignMasterClientDashboardEntry, getClientDashboardDestination, shouldShowClientDashboardCardsInitially } from "./client-dashboard-navigation";
 import { filterTemplateResources, isPlaybackMedia } from "./media-library-purpose";
 import { getTemplateResourceUsage } from "./template-resource-usage";
 import { createUnavailableWeather, getWeatherConditionLabel, getWeatherIconSafe, hasUsableWeatherTemperature, mergeLegacyLiveContent } from "./weather-presentation";
@@ -7238,6 +7238,19 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
   const [tab, setTab] = useState("dashboard");
   const [currentClient, setCurrentClient] = useState(client);
   const [headerInvoiceState, setHeaderInvoiceState] = useState({ clientId: null, items: [] });
+  const [dashboardReadyClientId, setDashboardReadyClientId] = useState(null);
+  const dashboardTabsRef = useRef(null);
+  const alignedDashboardClientIdRef = useRef(null);
+
+  useLayoutEffect(() => {
+    alignedDashboardClientIdRef.current = alignMasterClientDashboardEntry({
+      element: dashboardTabsRef.current,
+      isMasterAccess: isAdmin,
+      clientId: client?.id,
+      dashboardReadyClientId,
+      alignedClientId: alignedDashboardClientIdRef.current,
+    });
+  }, [client?.id, dashboardReadyClientId, isAdmin]);
 
   useEffect(() => {
     setCurrentClient(client);
@@ -7326,7 +7339,7 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
       ) : (
         <>
 
-      <div className="client-tabs client-dashboard-tabs">
+      <div ref={dashboardTabsRef} className="client-tabs client-dashboard-tabs">
         <button
           className={tab === "dashboard" ? "client-tab active" : "client-tab"}
           onClick={() => setTab("dashboard")}
@@ -7377,7 +7390,7 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
         </button>
       </div>
 
-      {tab === "dashboard" && <ClientDashboard client={currentClient} access={operationalAccess} isMasterAccess={isAdmin} onNavigate={setTab} />}
+      {tab === "dashboard" && <ClientDashboard client={currentClient} access={operationalAccess} isMasterAccess={isAdmin} onInitialContentReady={setDashboardReadyClientId} onNavigate={setTab} />}
       {tab === "media" && <ClientMediaPage client={currentClient} access={operationalAccess} />}
       {tab === "playlists" && <ClientPlaylistsPage client={currentClient} access={operationalAccess} isAdmin={isAdmin} />}
       {tab === "screens" && <ClientScreensPage client={currentClient} access={operationalAccess} isAdmin={isAdmin} adminUser={adminUser} />}
@@ -7390,7 +7403,7 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
   );
 }
 
-function ClientDashboard({ client, access = getClientPlanAccess(client), isMasterAccess = false, onNavigate }) {
+function ClientDashboard({ client, access = getClientPlanAccess(client), isMasterAccess = false, onInitialContentReady, onNavigate }) {
   const [media, setMedia] = useState([]);
   const [playlists, setPlaylists] = useState([]);
   const [screens, setScreens] = useState([]);
@@ -7425,6 +7438,7 @@ function ClientDashboard({ client, access = getClientPlanAccess(client), isMaste
       collection(db, "clients", client.id, "screens"),
       (snapshot) => {
         setScreens(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+        onInitialContentReady?.(client.id);
       }
     );
 
@@ -7433,7 +7447,7 @@ function ClientDashboard({ client, access = getClientPlanAccess(client), isMaste
       unsubPlaylists();
       unsubScreens();
     };
-  }, [client.id]);
+  }, [client.id, onInitialContentReady]);
 
   const financialModelActive = isFinancialModelActive(client);
   useEffect(() => {
