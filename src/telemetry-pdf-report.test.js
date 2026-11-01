@@ -60,3 +60,12 @@ test("per-screen PDF reports measured history and never invents missing zero", (
   assert.match(html, /ANDROID_UID_TRAFFIC_STATS/);
   assert.match(html, /Não medido/);
 });
+
+test("keeps current content type and effective origin terminology unambiguous", () => {
+  const html = renderTelemetryPdfReport({
+    rows:[{ name:"Tela", clientName:"Cliente", status:"ONLINE", lastCommunication:"agora", telemetry:"Ativa", cache:"Cache pronto 8/8", version:"V70", contentType:"Template", origin:"Não medida", activeTimeMs:60000 }],
+    clientName:"Cliente", generatedAt:Date.parse("2026-10-30T18:00:00Z"),
+  });
+  assert.match(html, /Tipo \/ origem/);
+  assert.match(html, /Template<br><small>Não medida<\/small>/);
+});

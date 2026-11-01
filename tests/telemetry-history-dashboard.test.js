@@ -35,3 +35,18 @@ test("history aggregation preserves absence and deduplicates session identifiers
   assert.equal(result.totals.internetTxBytes, null);
   assert.equal(result.totals.internetTotalBytes, null);
 });
+
+test("heartbeats do not change the historical query identity", async () => {
+  const { telemetryHistoryQueryKey } = await import("../src/telemetry-history-query.js");
+  const range = { start:"2026-10-25", end:"2026-10-31" };
+  const first = telemetryHistoryQueryKey([{ clientId:"client-a", id:"screen-a", lastSeenAt:1 }], range);
+  const heartbeat = telemetryHistoryQueryKey([{ clientId:"client-a", id:"screen-a", lastSeenAt:2, telemetry:{ session:{ lastHeartbeatAt:2 } } }], range);
+  assert.equal(heartbeat, first);
+  assert.notEqual(telemetryHistoryQueryKey([{ clientId:"client-a", id:"screen-b" }], range), first);
+});
+
+test("dashboard keeps historical content stable while live snapshots change", () => {
+  assert.match(dashboard, /const historicalQueryKey = useMemo/);
+  assert.match(dashboard, /\[historicalQuery\]/);
+  assert.doesNotMatch(dashboard, /setHistoryState\(\(current\) => \(\{ \.\.\.current, status:"loading" \}\)\)/);
+});

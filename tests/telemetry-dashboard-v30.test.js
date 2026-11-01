@@ -8,13 +8,37 @@ test("both donuts share one component and keep auxiliary text outside the center
   assert.equal((dashboard.match(/<Donut /g) || []).length, 2);
   assert.match(dashboard, /telemetry-donut-caption/);
   assert.doesNotMatch(dashboard, /<div><strong>\{centerValue\}<\/strong><span>/);
-  assert.match(dashboard, /caption="Com origem atual"/);
+  assert.match(dashboard, /caption="Com origem medida"/);
   assert.match(dashboard, /caption="Telas monitoradas"/);
 });
 
 test("schema 4 traffic summary replaces the obsolete V1 message", () => {
   assert.match(dashboard, /Resumo de tráfego — schema 4 atual/);
+  assert.match(dashboard, /Internet total do aplicativo \(RX \+ TX\)/);
+  assert.match(dashboard, /Recebido \(RX\)/);
+  assert.match(dashboard, /Enviado \(TX\)/);
+  assert.match(dashboard, /metrics\.appInternetTotalBytes/);
+  assert.doesNotMatch(dashboard, /appInternetReceivedBytes:values\.appInternetTotalBytes/);
   assert.doesNotMatch(dashboard, /Telemetria Operacional V1 não mede tráfego de mídia/);
+});
+
+test("screen table names media downloads and separates content type from effective origin", () => {
+  assert.match(dashboard, /Downloads de mídia<\/span>/);
+  assert.doesNotMatch(dashboard, /Tráfego reportado<\/span>/);
+  assert.match(dashboard, /Tipo de conteúdo/);
+  assert.match(dashboard, /Origem efetiva/);
+  assert.match(dashboard, /Origem efetiva atual/);
+  assert.match(dashboard, /Remota \(fallback\)/);
+  assert.match(dashboard, /Híbrida/);
+  assert.doesNotMatch(dashboard, /<option value="template">Template<\/option>/);
+  assert.doesNotMatch(dashboard, /label:"Template"/);
+});
+
+test("cache diagnostics reuse the existing failure card and detail grid", () => {
+  assert.match(dashboard, /getCacheFailureDiagnostic/);
+  assert.match(dashboard, /Modo de falha do cache/);
+  assert.match(dashboard, /Códigos de falha/);
+  assert.doesNotMatch(dashboard, /title === "Falhas de mídia" \? EMPTY/);
 });
 
 test("media download card does not claim an unavailable individual timestamp", () => {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateCurrentPlaybackOrigins, aggregateSchema4Traffic, getCurrentSourceGroup, getTelemetryCardData, isSchema4Traffic, reportedAppVersion } from "./telemetry-card-data.js";
+import { aggregateCurrentPlaybackOrigins, aggregateSchema4Traffic, getCacheFailureDiagnostic, getCurrentSourceGroup, getPlaybackPresentation, getTelemetryCardData, isSchema4Traffic, reportedAppVersion } from "./telemetry-card-data.js";
 
 test("V5 active time follows checkpoints without treating legacy display time as active time", () => {
   const now = Date.parse("2026-10-24T15:00:00.000Z");
@@ -106,8 +106,53 @@ test("schema 4 aggregation preserves absence and excludes stale screens", () => 
   assert.equal(result.cacheMisses, 2);
 });
 
+test("traffic aggregation preserves RX and TX while exposing their sum", () => {
+  const result = aggregateSchema4Traffic([{ portalStatus:"ONLINE", telemetry:{ schemaVersion:4, traffic:{
+    networkMeasurementSupported:true,
+    appInternetReceivedBytes:100,
+    appInternetSentBytes:25,
+  } } }]);
+  assert.equal(result.appInternetReceivedBytes, 100);
+  assert.equal(result.appInternetSentBytes, 25);
+  assert.equal(result.appInternetTotalBytes, 125);
+});
+
+test("cache failure diagnostics preserve missing data and validate existing fields", () => {
+  assert.deepEqual(getCacheFailureDiagnostic({}), {
+    instrumented:false, mode:null, count:null, codes:[], label:"Não instrumentado",
+  });
+  assert.deepEqual(getCacheFailureDiagnostic({ cacheFailureMode:"none", cacheFailureCount:0, cacheFailureCodes:[] }), {
+    instrumented:true, mode:"none", count:0, codes:[], label:"Nenhuma falha",
+  });
+  assert.deepEqual(getCacheFailureDiagnostic({ cacheFailureMode:"item", cacheFailureCount:2, cacheFailureCodes:["HTTP_404", "TIMEOUT"] }), {
+    instrumented:true, mode:"item", count:2, codes:["HTTP_404", "TIMEOUT"], label:"2 falhas individuais",
+  });
+  assert.deepEqual(getCacheFailureDiagnostic({ cacheFailureMode:"pipeline", cacheFailureCount:8, cacheFailureCodes:["FILESYSTEM_UNAVAILABLE"] }), {
+    instrumented:true, mode:"pipeline", count:8, codes:["FILESYSTEM_UNAVAILABLE"], label:"Falha geral de preparação",
+  });
+  assert.equal(getCacheFailureDiagnostic({ cacheFailureMode:"none", cacheFailureCount:null }).instrumented, false);
+});
+
+test("content type stays separate from effective playback origin", () => {
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V2", currentMediaSource:"TEMPLATE" } } }), {
+    contentType:"Template", originKey:"unknown", originLabel:"Não medida", originClassName:"unknown",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"LOCAL" } } }), {
+    contentType:"Mídia", originKey:"local", originLabel:"Local", originClassName:"local",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"IMAGE", currentMediaSource:"REMOTE" } } }), {
+    contentType:"Mídia", originKey:"remote", originLabel:"Remota", originClassName:"internet",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"FALLBACK" } } }), {
+    contentType:"Mídia", originKey:"fallback", originLabel:"Remota (fallback)", originClassName:"fallback",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"MIXED" } } }), {
+    contentType:"Mídia", originKey:"mixed", originLabel:"Híbrida", originClassName:"mixed",
+  });
+});
+
 test("current media source uses the complete schema 4 grouping", () => {
-  for (const [source,key] of [["LOCAL","local"],["REMOTE","remote"],["FALLBACK","fallback"],["TEMPLATE","template"],["MIXED","mixed"],["UNKNOWN","unknown"]]) {
+  for (const [source,key] of [["LOCAL","local"],["REMOTE","remote"],["FALLBACK","fallback"],["TEMPLATE","unknown"],["MIXED","mixed"],["UNKNOWN","unknown"]]) {
     assert.equal(getCurrentSourceGroup({ portalStatus:"ONLINE", telemetry:{ current:{ currentMediaSource:source } } }).key, key);
   }
   assert.equal(getCurrentSourceGroup({ portalStatus:"OFFLINE", telemetry:{ current:{ currentMediaSource:"LOCAL" } } }).key, "unknown");

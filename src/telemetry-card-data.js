@@ -1,12 +1,11 @@
 import { isOperationalHeartbeatFresh } from "./operational-telemetry.js";
 
 const SOURCE_GROUPS = Object.freeze({
-  LOCAL:{ key:"local", label:"Local (cache)", className:"local" },
-  REMOTE:{ key:"remote", label:"Internet", className:"internet" },
-  FALLBACK:{ key:"fallback", label:"Fallback", className:"fallback" },
-  TEMPLATE:{ key:"template", label:"Template", className:"template" },
-  MIXED:{ key:"mixed", label:"Misto", className:"mixed" },
-  UNKNOWN:{ key:"unknown", label:"Sem informação", className:"unknown" },
+  LOCAL:{ key:"local", label:"Local", className:"local" },
+  REMOTE:{ key:"remote", label:"Remota", className:"internet" },
+  FALLBACK:{ key:"fallback", label:"Remota (fallback)", className:"fallback" },
+  MIXED:{ key:"mixed", label:"Híbrida", className:"mixed" },
+  UNKNOWN:{ key:"unknown", label:"Não medida", className:"unknown" },
 });
 
 const numeric = (value) => value !== null && value !== undefined && Number.isFinite(Number(value));
@@ -83,7 +82,41 @@ export function isCurrentTelemetryScreen(screen = {}) {
 export function getCurrentSourceGroup(screen = {}) {
   if (!isCurrentTelemetryScreen(screen)) return SOURCE_GROUPS.UNKNOWN;
   const value = String(screen?.currentMediaSource || screen?.telemetry?.current?.currentMediaSource || "UNKNOWN").toUpperCase();
+  if (value === "TEMPLATE") return SOURCE_GROUPS.UNKNOWN;
   return SOURCE_GROUPS[value] || SOURCE_GROUPS.UNKNOWN;
+}
+
+export function getPlaybackPresentation(screen = {}) {
+  const current = screen?.telemetry?.current || {};
+  const rawType = String(screen?.currentItemType || current.currentItemType || "").toUpperCase();
+  const rawSource = String(screen?.currentMediaSource || current.currentMediaSource || "UNKNOWN").toUpperCase();
+  const template = rawType.includes("TEMPLATE") || rawSource === "TEMPLATE";
+  const source = template || !isCurrentTelemetryScreen(screen)
+    ? SOURCE_GROUPS.UNKNOWN
+    : SOURCE_GROUPS[rawSource] || SOURCE_GROUPS.UNKNOWN;
+  return {
+    contentType:template ? "Template" : rawType ? "Mídia" : "Não informado",
+    originKey:source.key,
+    originLabel:source.label,
+    originClassName:source.className,
+  };
+}
+
+export function getCacheFailureDiagnostic(screen = {}) {
+  const mode = String(screen?.cacheFailureMode || "").toLowerCase();
+  const count = screen?.cacheFailureCount;
+  const rawCodes = screen?.cacheFailureCodes;
+  const valid = ["none", "item", "pipeline"].includes(mode)
+    && Number.isInteger(count) && count >= 0
+    && Array.isArray(rawCodes);
+  if (!valid) return { instrumented:false, mode:null, count:null, codes:[], label:"Não instrumentado" };
+  const codes = rawCodes.filter((code) => typeof code === "string" && code.trim()).slice(0, 5);
+  const label = mode === "none"
+    ? "Nenhuma falha"
+    : mode === "pipeline"
+      ? "Falha geral de preparação"
+      : `${count} ${count === 1 ? "falha individual" : "falhas individuais"}`;
+  return { instrumented:true, mode, count, codes, label };
 }
 
 export function aggregateCurrentPlaybackOrigins(screens = []) {
