@@ -139,6 +139,14 @@ export default function TelemetryDashboard({ focusScreen }) {
 
   useEffect(() => { const interval = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(interval); }, []);
   useEffect(() => {
+    if (!selectedKey) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setSelectedKey(null);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [selectedKey]);
+  useEffect(() => {
     const screenUnsubs = [];
     const unsubscribe = onSnapshot(collection(db, "clients"), (snapshot) => {
       screenUnsubs.splice(0).forEach((stop) => stop());
