@@ -12,6 +12,26 @@ test("V69 advertises the installed rcsecurelink Android contract", () => {
   assert.equal(getAndroidPlayerV2Capabilities("device", { packageName:"br.com.parksolutions.totempark", versionCode:69 }), null);
 });
 
+test("official V70 advertises only its proven Android capabilities", () => {
+  const capability = getAndroidPlayerV2Capabilities("official-device", {
+    packageName:"br.com.parksolutions.totempark",
+    versionCode:70,
+  });
+
+  assert.deepEqual(capability, {
+    deviceId:"official-device",
+    platform:"ANDROID",
+    packageName:"br.com.parksolutions.totempark",
+    versionCode:70,
+    playlistItemNavigation:true,
+    templatesV2:true,
+    templatesV2DynamicPhase1:true,
+  });
+  assert.equal(getAndroidPlayerV2Capabilities("official-device", { packageName:"br.com.parksolutions.totempark", versionCode:69 }), null);
+  assert.equal(getAndroidPlayerV2Capabilities("official-device", { packageName:"br.com.parksolutions.totempark", versionCode:71 }), null);
+  assert.equal(getAndroidPlayerV2Capabilities("official-device", { packageName:"br.com.parksolutions.unknown", versionCode:70 }), null);
+});
+
 test("explicit capability takes precedence and unknown players stay protected", () => {
   assert.equal(supportsTemplatesV2({ capabilities:{ templatesV2:true }, versionCode:16 }), true);
   assert.equal(supportsTemplatesV2({}), false);

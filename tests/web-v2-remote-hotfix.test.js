@@ -34,6 +34,24 @@ test("playlist navigation stays disabled unless the Player reports explicit supp
     capabilities:{ platform:"ANDROID", packageName:"br.com.parksolutions.totempark.player.rcsecurelink", versionCode:69, deviceId:"android-device", playlistItemNavigation:true, templatesV2:true, templatesV2DynamicPhase1:true },
   };
   assert.deepEqual(getPlaylistNavigationCommand("previous", androidV69), { type:"previousMedia" });
+
+  const officialV70 = {
+    connectedDeviceId:"official-device",
+    capabilities:{ platform:"ANDROID", packageName:"br.com.parksolutions.totempark", versionCode:70, deviceId:"official-device", playlistItemNavigation:true, templatesV2:true, templatesV2DynamicPhase1:true },
+  };
+  assert.deepEqual(getPlaylistNavigationCommand("next", officialV70), { type:"nextMedia" });
+  assert.equal(getPlaylistNavigationCommand("next", {
+    ...officialV70,
+    capabilities:{ ...officialV70.capabilities, versionCode:69 },
+  }), null);
+  assert.equal(getPlaylistNavigationCommand("next", {
+    ...officialV70,
+    capabilities:{ ...officialV70.capabilities, deviceId:"different-device" },
+  }), null);
+  assert.equal(getPlaylistNavigationCommand("next", {
+    ...officialV70,
+    capabilities:{ ...officialV70.capabilities, playlistItemNavigation:false },
+  }), null);
 });
 
 test("Mercado and shared collections constrain logo slots and keep background behind content", async () => {

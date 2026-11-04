@@ -28,13 +28,19 @@ export function getWebPlayerV2Capabilities(deviceId = "") {
 }
 
 export const V58_EXPERIMENTAL_PACKAGE = "br.com.parksolutions.totempark.player.rcsecurelink";
+export const V70_OFFICIAL_PACKAGE = "br.com.parksolutions.totempark";
 const SUPPORTED_EXPERIMENTAL_VERSION_CODES = new Set([58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69]);
+
+export function isSupportedAndroidPlayerApp(packageName = "", versionCode = 0) {
+  const normalizedVersionCode = Number(versionCode || 0);
+  return (packageName === V58_EXPERIMENTAL_PACKAGE && SUPPORTED_EXPERIMENTAL_VERSION_CODES.has(normalizedVersionCode))
+    || (packageName === V70_OFFICIAL_PACKAGE && normalizedVersionCode === 70);
+}
 
 export function getAndroidPlayerV2Capabilities(deviceId = "", appInfo = {}) {
   const versionCode = Number(appInfo.versionCode || 0);
   const packageName = String(appInfo.packageName || "");
-  const isSecureLinkExperiment = packageName === V58_EXPERIMENTAL_PACKAGE && SUPPORTED_EXPERIMENTAL_VERSION_CODES.has(versionCode);
-  if (!isSecureLinkExperiment) return null;
+  if (!isSupportedAndroidPlayerApp(packageName, versionCode)) return null;
   return {
     deviceId:String(deviceId),
     platform:"ANDROID",
