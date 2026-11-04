@@ -35,6 +35,7 @@ import { buildScheduleSnapshot, consumeScheduleNotice, getNextScheduleBoundaryDe
 import PlayerScheduleNotice from "./PlayerScheduleNotice";
 import { alignMasterClientDashboardEntry, getClientDashboardDestination, shouldShowClientDashboardCardsInitially } from "./client-dashboard-navigation";
 import { filterTemplateResources, isPlaybackMedia } from "./media-library-purpose";
+import { createMediaUploadCommitter, reconcileMediaLibrary } from "./media-upload-commit";
 import { getTemplateResourceUsage } from "./template-resource-usage";
 import { createUnavailableWeather, getWeatherConditionLabel, getWeatherIconSafe, hasUsableWeatherTemperature, mergeLegacyLiveContent } from "./weather-presentation";
 import { selectRealNewsState } from "./template-news-state";
@@ -951,6 +952,10 @@ function getUploadErrorMessage(error) {
 
   if (error?.code === "permission-denied") {
     return "Arquivo enviado, mas sem permissão para salvar a mídia neste cliente.";
+  }
+
+  if (error?.code === "media/confirmation-failed" || error?.code === "media/not-confirmed") {
+    return error.message;
   }
 
   return error?.message || "Erro ao enviar mídia.";
@@ -7908,7 +7913,12 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
   const [editingMedia, setEditingMedia] = useState(null);
   const mediaEditorRef = useRef(null);
   const mediaFileInputRef = useRef(null);
+  const mediaSaveInFlightRef = useRef(false);
+  const mediaUploadCommitterRef = useRef(null);
   const uploadPreviewLifecycleRef = useRef(null);
+  if (!mediaUploadCommitterRef.current) {
+    mediaUploadCommitterRef.current = createMediaUploadCommitter();
+  }
   if (!uploadPreviewLifecycleRef.current) {
     uploadPreviewLifecycleRef.current = createUploadPreviewLifecycle();
   }
@@ -7962,6 +7972,10 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
         }));
 
         setMediaList(list);
+      },
+      (error) => {
+        console.log("Não foi possível atualizar a biblioteca de mídias:", error);
+        showMediaNotice("Não foi possível atualizar a biblioteca. Verifique a conexão e tente novamente.", "danger");
       }
     );
 
@@ -8274,6 +8288,11 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
 
     if (!requirePlanPermission(access, "canUpload", "enviar novas mídias")) return;
     if (!validateMediaFile(form.file)) return;
+    if (mediaSaveInFlightRef.current) return;
+
+    mediaSaveInFlightRef.current = true;
+    let uploadResult = null;
+    let mediaDocumentCreationFailed = false;
 
     try {
       setUploading(true);
@@ -8288,8 +8307,8 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
         uploadedByEmail: normalizeEmail(auth.currentUser?.email || ""),
       };
 
-      async function saveMediaDocument(downloadURL) {
-        await addDoc(collection(db, "clients", client.id, "media"), {
+      function buildMediaDocument(downloadURL) {
+        return {
           title: form.title.trim(),
           duration,
           type: form.type,
@@ -8316,10 +8335,10 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
           libraryPurpose: "playback",
           sourceContext: "media-page",
           createdAt: serverTimestamp(),
-        });
+        };
       }
 
-      const uploadResult = await uploadStorageAsset({
+      uploadResult = await uploadStorageAsset({
         path: storagePath,
         file: form.file,
         contentType: getUploadContentType(form.file),
@@ -8327,13 +8346,38 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
         onProgress: setProgress,
       });
       setProgress(100);
-      await saveMediaDocument(uploadResult.publicUrl || uploadResult.url);
+      await mediaUploadCommitterRef.current.commit({
+        payload: buildMediaDocument(uploadResult.publicUrl || uploadResult.url),
+        createDocument: async (payload) => {
+          try {
+            return await addDoc(collection(db, "clients", client.id, "media"), payload);
+          } catch (error) {
+            mediaDocumentCreationFailed = true;
+            throw error;
+          }
+        },
+        readDocumentFromServer: getDocFromServer,
+        reconcile: (confirmedItem) => {
+          setMediaList((current) => reconcileMediaLibrary(current, confirmedItem));
+        },
+      });
       resetMediaForm();
       showMediaUploadSuccess("Mídia enviada com sucesso");
     } catch (error) {
       console.log(error);
+      if (uploadResult?.storagePath && mediaDocumentCreationFailed) {
+        try {
+          await deleteStoredAsset({
+            storagePath: uploadResult.storagePath,
+            storageProvider: uploadResult.storageProvider || "firebase",
+          });
+        } catch (cleanupError) {
+          console.log("Não foi possível remover o upload sem registro:", cleanupError);
+        }
+      }
       alert(getUploadErrorMessage(error));
     } finally {
+      mediaSaveInFlightRef.current = false;
       setUploading(false);
     }
   }
