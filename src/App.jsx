@@ -10182,6 +10182,7 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
   const [rebindDialog, setRebindDialog] = useState(null);
   const [exitTvTarget, setExitTvTarget] = useState(null);
   const [exitTvSending, setExitTvSending] = useState(false);
+  const [pendingScreenDeletion, setPendingScreenDeletion] = useState(null);
   const [screenSuccessNotice, setScreenSuccessNotice] = useState("");
   const screenEditorRef = useRef(null);
   const remoteNavigationPendingRef = useRef(new Set());
@@ -10471,25 +10472,27 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
     }
   }
 
-  async function deleteScreen(id) {
+  function requestScreenDeletion(screen) {
     if (!requirePlanPermission(access, "canEditScreens", "excluir telas")) return;
+    setPendingScreenDeletion({ screen, deleting:false });
+  }
 
-    const screenToDelete = screens.find((screen) => screen.id === id);
-    const confirmed = window.confirm(
-      `Tem certeza que deseja excluir a tela "${screenToDelete?.name || "sem nome"}"?\n\nEsta ação não poderá ser desfeita.`
-    );
-
-    if (!confirmed) return;
+  async function confirmScreenDeletion() {
+    const screen = pendingScreenDeletion?.screen;
+    if (!screen || pendingScreenDeletion.deleting) return;
 
     try {
-      await deleteDoc(doc(db, "clients", client.id, "screens", id));
+      setPendingScreenDeletion((current) => current ? { ...current, deleting:true } : current);
+      await deleteDoc(doc(db, "clients", client.id, "screens", screen.id));
 
-      if (screenToDelete?.code) {
-        await deleteDoc(doc(db, "tv_codes", screenToDelete.code));
+      if (screen.code) {
+        await deleteDoc(doc(db, "tv_codes", screen.code));
       }
+      setPendingScreenDeletion(null);
     } catch (error) {
       console.log(error);
       alert("Erro ao excluir tela.");
+      setPendingScreenDeletion((current) => current ? { ...current, deleting:false } : current);
     }
   }
 
@@ -10999,7 +11002,7 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
                       Editar tela
                     </button>
 
-                    <button className="delete-button" onClick={() => deleteScreen(screen.id)}>
+                    <button className="delete-button" onClick={() => requestScreenDeletion(screen)}>
                       <Trash2 size={16} />
                       Excluir
                     </button>
@@ -11010,6 +11013,19 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
           })
         )}
       </section>
+
+      {pendingScreenDeletion && <PortalModal
+        title="Excluir tela?"
+        message={`Você está prestes a excluir a tela "${pendingScreenDeletion.screen?.name || "sem nome"}".`}
+        details={["Esta ação é permanente e não poderá ser desfeita."]}
+        confirmLabel="Excluir definitivamente"
+        confirmDisabled={pendingScreenDeletion.deleting}
+        danger
+        onConfirm={confirmScreenDeletion}
+        onClose={() => {
+          if (!pendingScreenDeletion.deleting) setPendingScreenDeletion(null);
+        }}
+      />}
 
       {exitTvTarget && <ExitTvConfirmationModal
         screen={exitTvTarget}
