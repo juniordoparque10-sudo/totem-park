@@ -25,11 +25,22 @@ test("all authored CSS rules are scoped below telemetry-v2", () => {
   const selectors = css.match(/(?:^|\})\s*([^@{}][^{}]*)\{/gm) || [];
   for (const rule of selectors) {
     const selector = rule.replace(/^\}/, "").replace(/\{$/, "").trim();
-    if (selector.startsWith("@media")) continue;
+    if (selector.startsWith("@media") || selector.startsWith("@container")) continue;
     for (const part of selector.split(",")) assert.match(part.trim(), /^\.telemetry-v2(?:\s|$|\.|:)/, `unscoped selector: ${part}`);
   }
   assert.match(css, /@media\s*\(max-width:\s*1100px\)/);
   assert.match(css, /@media\s*\(max-width:\s*900px\)/);
   assert.match(css, /@media\s*\(max-width:\s*600px\)/);
   assert.match(css, /\.telemetry-v2 \.telemetry-v2-activity-timeline-scroll\s*\{[^}]*overflow-x:\s*auto/s);
+});
+
+test("tablet landscape cards respond to their real content width without hiding data", () => {
+  const css = readFileSync(cssUrl, "utf8");
+  assert.match(css, /\.telemetry-v2\s*\{[^}]*container-type:\s*inline-size/s);
+  assert.match(css, /@media\s*\(orientation:\s*landscape\)[\s\S]*@container\s*\(max-width:\s*760px\)/);
+  assert.match(css, /@container\s*\(min-width:\s*761px\)\s*and\s*\(max-width:\s*1050px\)/);
+  assert.match(css, /\.telemetry-v2 \.telemetry-visual-card,[\s\S]*?\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.telemetry-v2 \.telemetry-donut-legend,[\s\S]*?\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.telemetry-v2 \.telemetry-traffic-summary,[\s\S]*?\{[^}]*min-width:\s*0/);
+  assert.doesNotMatch(css, /display:\s*none/);
 });

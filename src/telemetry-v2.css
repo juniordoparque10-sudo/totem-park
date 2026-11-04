@@ -3,6 +3,7 @@
   --telemetry-v2-surface-soft: #10213a;
   --telemetry-v2-border: #263c60;
   --telemetry-v2-muted: #91a5c9;
+  container-type: inline-size;
 }
 
 .telemetry-v2 .telemetry-primary-kpis {
@@ -15,6 +16,28 @@
 
 .telemetry-v2 .telemetry-overview-grid {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) minmax(0, 1fr);
+}
+
+.telemetry-v2 .telemetry-visual-card,
+.telemetry-v2 .telemetry-donut-component,
+.telemetry-v2 .telemetry-donut-wrap,
+.telemetry-v2 .telemetry-donut-legend,
+.telemetry-v2 .telemetry-traffic-summary,
+.telemetry-v2 .telemetry-traffic-row {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.telemetry-v2 .telemetry-donut-legend p,
+.telemetry-v2 .telemetry-traffic-row > div:first-child {
+  min-width: 0;
+}
+
+.telemetry-v2 .telemetry-donut-legend span,
+.telemetry-v2 .telemetry-traffic-row span,
+.telemetry-v2 .telemetry-traffic-row small {
+  overflow-wrap: anywhere;
 }
 
 .telemetry-v2 .telemetry-secondary-kpis {
@@ -307,6 +330,28 @@
   .telemetry-v2 .telemetry-v2-activity-legend {
     justify-content: flex-start;
     flex-wrap: wrap;
+  }
+}
+
+@media (orientation: landscape) {
+  @container (min-width: 761px) and (max-width: 1050px) {
+    .telemetry-v2 .telemetry-overview-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .telemetry-v2 .telemetry-overview-grid .traffic-chart-card {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @container (max-width: 760px) {
+    .telemetry-v2 .telemetry-overview-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .telemetry-v2 .telemetry-overview-grid .traffic-chart-card {
+      grid-column: auto;
+    }
   }
 }
 .telemetry-v2 .telemetry-current-session,.telemetry-v2 .telemetry-history-summary{margin:18px 0}.telemetry-v2 .telemetry-current-session>h2,.telemetry-v2 .telemetry-history-heading h2{margin:0;color:#f8fbff}.telemetry-v2 .telemetry-current-session>p,.telemetry-v2 .telemetry-history-heading p{margin:5px 0 14px;color:#8fa5c4}.telemetry-v2 .telemetry-history-summary{padding:20px;border:1px solid #263d63;border-radius:18px;background:#0b1830}.telemetry-v2 .telemetry-history-heading{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}.telemetry-v2 .telemetry-history-heading small{color:#8fa5c4}.telemetry-v2 .telemetry-history-custom{display:flex;gap:8px}.telemetry-v2 .telemetry-history-custom input{min-width:138px}.telemetry-v2 .telemetry-history-gaps{display:flex;gap:8px;align-items:flex-start;padding:12px;border-radius:10px;background:rgba(248,201,99,.08);color:#f8c963}.telemetry-v2 .telemetry-history-chart{height:170px;display:flex;align-items:flex-end;gap:8px;padding:16px 8px 0;border-top:1px solid #263d63;overflow-x:auto}.telemetry-v2 .telemetry-history-chart>div{height:100%;min-width:36px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px}.telemetry-v2 .telemetry-history-chart i{width:18px;min-height:3px;border-radius:6px 6px 2px 2px;background:linear-gradient(#4bc7ff,#2474e7)}.telemetry-v2 .telemetry-history-chart span{color:#8fa5c4;font-size:11px;white-space:nowrap}@media(max-width:760px){.telemetry-v2 .telemetry-history-heading{display:block}.telemetry-v2 .telemetry-history-heading small{display:block;margin-top:6px}.telemetry-v2 .telemetry-history-custom{width:100%;flex-wrap:wrap}.telemetry-v2 .telemetry-history-custom input{flex:1}}
