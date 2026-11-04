@@ -12825,7 +12825,7 @@ function ClientTemplatesPage({ client, access = getClientPlanAccess(client), isA
         />
       )}
 
-      <section className="templates-builder-grid">
+      <section className="templates-builder-grid templates-v1-editor-grid">
         <div className="templates-editor-panel">
           <div className="playlist-editor-header">
             <div>
