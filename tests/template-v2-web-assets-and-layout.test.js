@@ -58,7 +58,9 @@ test("telemetry table uses stable screen ordering instead of heartbeat timestamp
 
 test("origin badge keeps one non-wrapping visual contract without moving its table cell", () => {
   const badgeRule = portalTheme.match(/\.origin-badge\s*\{[^}]*\}/g)?.at(-1) || "";
-  assert.match(badgeRule, /display:\s*inline-flex/);
+  assert.match(badgeRule, /display:\s*inline-block/);
+  assert.match(badgeRule, /direction:\s*rtl/);
+  assert.match(badgeRule, /text-align:\s*left/);
   assert.match(badgeRule, /box-sizing:\s*border-box/);
   assert.match(badgeRule, /min-height:\s*24px/);
   assert.match(badgeRule, /max-width:\s*100%/);

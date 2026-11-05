@@ -1043,9 +1043,7 @@ body {
 }
 
 .origin-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-block;
   box-sizing: border-box;
   min-height: 24px;
   max-width: 100%;
@@ -1058,6 +1056,8 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
   vertical-align: middle;
 }
 
