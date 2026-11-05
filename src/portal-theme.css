@@ -1043,9 +1043,22 @@ body {
 }
 
 .origin-badge {
-  padding: 4px 7px;
-  font-size: 0.57rem;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
 }
 
 .origin-badge.local { color: #86efac; background: rgba(34, 197, 94, 0.09); }

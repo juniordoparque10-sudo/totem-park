@@ -9,6 +9,7 @@ const css = fs.readFileSync(new URL("../src/templates-v2/editor/template-v2-edit
 const rendererCss = fs.readFileSync(new URL("../src/templates-v2/template-v2.css", import.meta.url), "utf8");
 const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
 const appCss = fs.readFileSync(new URL("../src/App.css", import.meta.url), "utf8");
+const portalTheme = fs.readFileSync(new URL("../src/portal-theme.css", import.meta.url), "utf8");
 const sportsRenderer = fs.readFileSync(new URL("../src/templates-v2/sports-v2/SportsPremiumRenderer.jsx", import.meta.url), "utf8");
 const telemetryDashboard = fs.readFileSync(new URL("../src/TelemetryDashboard.jsx", import.meta.url), "utf8");
 
@@ -53,6 +54,22 @@ test("telemetry table uses stable screen ordering instead of heartbeat timestamp
   assert.match(telemetryDashboard, /sortOfflineByLastSignal:\s*true/);
   assert.match(telemetryDashboard, /screenOrder\.sort\(enriched, now\)/);
   assert.doesNotMatch(telemetryDashboard, /return enriched\.filter\([\s\S]*?\.sort\(\(left, right\) => compareTelemetryScreens\(left, right, now\)\)/);
+});
+
+test("origin badge keeps one non-wrapping visual contract without moving its table cell", () => {
+  const badgeRule = portalTheme.match(/\.origin-badge\s*\{[^}]*\}/g)?.at(-1) || "";
+  assert.match(badgeRule, /display:\s*inline-flex/);
+  assert.match(badgeRule, /box-sizing:\s*border-box/);
+  assert.match(badgeRule, /min-height:\s*24px/);
+  assert.match(badgeRule, /max-width:\s*100%/);
+  assert.match(badgeRule, /border:\s*1px solid currentColor/);
+  assert.match(badgeRule, /border-radius:\s*999px/);
+  assert.match(badgeRule, /font-size:\s*0\.6rem/);
+  assert.match(badgeRule, /font-weight:\s*800/);
+  assert.match(badgeRule, /line-height:\s*1\.2/);
+  assert.match(badgeRule, /white-space:\s*nowrap/);
+  assert.match(telemetryDashboard, /<span className="telemetry-origin-cell"><b className=\{`origin-badge \$\{playback\.originClassName\}`\}>Origem efetiva: \{playback\.originLabel\}<\/b><small>/);
+  assert.match(appCss, /grid-template-columns:minmax\(72px,\.62fr\) minmax\(0,1fr\) minmax\(0,1fr\) minmax\(0,1\.12fr\) minmax\(70px,\.72fr\)/);
 });
 
 test("overlay affects the full image in landscape and portrait", () => {
