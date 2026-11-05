@@ -70,6 +70,8 @@ test("origin badge keeps one non-wrapping visual contract without moving its tab
   assert.match(badgeRule, /font-weight:\s*800/);
   assert.match(badgeRule, /line-height:\s*1\.2/);
   assert.match(badgeRule, /white-space:\s*nowrap/);
+  assert.match(portalTheme, /\.origin-badge\.template\s*\{[^}]*font-size:\s*0[^}]*\}/s);
+  assert.match(portalTheme, /\.origin-badge\.template::after\s*\{[^}]*content:\s*"Execução de template"[^}]*\}/s);
   assert.match(telemetryDashboard, /<span className="telemetry-origin-cell"><b className=\{`origin-badge \$\{playback\.originClassName\}`\}>Origem efetiva: \{playback\.originLabel\}<\/b><small>/);
   assert.match(appCss, /grid-template-columns:minmax\(72px,\.62fr\) minmax\(0,1fr\) minmax\(0,1fr\) minmax\(0,1\.12fr\) minmax\(70px,\.72fr\)/);
 });
