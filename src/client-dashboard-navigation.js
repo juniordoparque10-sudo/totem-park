@@ -14,3 +14,29 @@ export function getClientDashboardDestination(card) {
 export function shouldShowClientDashboardCardsInitially(isMasterAccess) {
   return !isMasterAccess;
 }
+
+export function alignMasterClientDashboardEntry({
+  element,
+  isMasterAccess,
+  clientId,
+  dashboardReadyClientId,
+  alignedClientId,
+}) {
+  if (
+    !isMasterAccess ||
+    !element ||
+    !clientId ||
+    dashboardReadyClientId !== clientId ||
+    alignedClientId === clientId
+  ) {
+    return alignedClientId;
+  }
+
+  element.scrollIntoView({
+    behavior: "instant",
+    block: "start",
+    inline: "nearest",
+  });
+
+  return clientId;
+}

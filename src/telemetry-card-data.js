@@ -3,8 +3,9 @@ import { isOperationalHeartbeatFresh } from "./operational-telemetry.js";
 const SOURCE_GROUPS = Object.freeze({
   LOCAL:{ key:"local", label:"Local", className:"local" },
   REMOTE:{ key:"remote", label:"Remota", className:"internet" },
-  FALLBACK:{ key:"fallback", label:"Remota (fallback)", className:"fallback" },
+  FALLBACK:{ key:"fallback", label:"Fallback", className:"fallback" },
   MIXED:{ key:"mixed", label:"Híbrida", className:"mixed" },
+  TEMPLATE:{ key:"template", label:"Template", className:"template" },
   UNKNOWN:{ key:"unknown", label:"Não medida", className:"unknown" },
 });
 
@@ -91,9 +92,11 @@ export function getPlaybackPresentation(screen = {}) {
   const rawType = String(screen?.currentItemType || current.currentItemType || "").toUpperCase();
   const rawSource = String(screen?.currentMediaSource || current.currentMediaSource || "UNKNOWN").toUpperCase();
   const template = rawType.includes("TEMPLATE") || rawSource === "TEMPLATE";
-  const source = template || !isCurrentTelemetryScreen(screen)
-    ? SOURCE_GROUPS.UNKNOWN
-    : SOURCE_GROUPS[rawSource] || SOURCE_GROUPS.UNKNOWN;
+  const source = template
+    ? SOURCE_GROUPS.TEMPLATE
+    : !isCurrentTelemetryScreen(screen)
+      ? SOURCE_GROUPS.UNKNOWN
+      : SOURCE_GROUPS[rawSource] || SOURCE_GROUPS.UNKNOWN;
   return {
     contentType:template ? "Template" : rawType ? "Mídia" : "Não informado",
     originKey:source.key,

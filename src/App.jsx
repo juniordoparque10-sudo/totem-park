@@ -33,8 +33,9 @@ import { deriveMediaCacheState, finalizeCompletedMediaCache } from "./player-cac
 import { formatScheduledPlaylistSummary } from "./portal-schedule-presentation";
 import { buildScheduleSnapshot, consumeScheduleNotice, getNextScheduleBoundaryDelay, getScheduleEndingDelay, getScheduleFingerprint, getScheduleNotice, getScheduleOccurrenceKey, selectActiveScheduledPlaylist } from "./player-schedule-v62";
 import PlayerScheduleNotice from "./PlayerScheduleNotice";
-import { getClientDashboardDestination, shouldShowClientDashboardCardsInitially } from "./client-dashboard-navigation";
+import { alignMasterClientDashboardEntry, getClientDashboardDestination, shouldShowClientDashboardCardsInitially } from "./client-dashboard-navigation";
 import { filterTemplateResources, isPlaybackMedia } from "./media-library-purpose";
+import { createMediaUploadCommitter, reconcileMediaLibrary } from "./media-upload-commit";
 import { getTemplateResourceUsage } from "./template-resource-usage";
 import { createUnavailableWeather, getWeatherConditionLabel, getWeatherIconSafe, hasUsableWeatherTemperature, mergeLegacyLiveContent } from "./weather-presentation";
 import { selectRealNewsState } from "./template-news-state";
@@ -951,6 +952,10 @@ function getUploadErrorMessage(error) {
 
   if (error?.code === "permission-denied") {
     return "Arquivo enviado, mas sem permissão para salvar a mídia neste cliente.";
+  }
+
+  if (error?.code === "media/confirmation-failed" || error?.code === "media/not-confirmed") {
+    return error.message;
   }
 
   return error?.message || "Erro ao enviar mídia.";
@@ -7238,6 +7243,19 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
   const [tab, setTab] = useState("dashboard");
   const [currentClient, setCurrentClient] = useState(client);
   const [headerInvoiceState, setHeaderInvoiceState] = useState({ clientId: null, items: [] });
+  const [dashboardReadyClientId, setDashboardReadyClientId] = useState(null);
+  const dashboardTabsRef = useRef(null);
+  const alignedDashboardClientIdRef = useRef(null);
+
+  useLayoutEffect(() => {
+    alignedDashboardClientIdRef.current = alignMasterClientDashboardEntry({
+      element: dashboardTabsRef.current,
+      isMasterAccess: isAdmin,
+      clientId: client?.id,
+      dashboardReadyClientId,
+      alignedClientId: alignedDashboardClientIdRef.current,
+    });
+  }, [client?.id, dashboardReadyClientId, isAdmin]);
 
   useEffect(() => {
     setCurrentClient(client);
@@ -7326,7 +7344,7 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
       ) : (
         <>
 
-      <div className="client-tabs client-dashboard-tabs">
+      <div ref={dashboardTabsRef} className="client-tabs client-dashboard-tabs">
         <button
           className={tab === "dashboard" ? "client-tab active" : "client-tab"}
           onClick={() => setTab("dashboard")}
@@ -7377,7 +7395,7 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
         </button>
       </div>
 
-      {tab === "dashboard" && <ClientDashboard client={currentClient} access={operationalAccess} isMasterAccess={isAdmin} onNavigate={setTab} />}
+      {tab === "dashboard" && <ClientDashboard client={currentClient} access={operationalAccess} isMasterAccess={isAdmin} onInitialContentReady={setDashboardReadyClientId} onNavigate={setTab} />}
       {tab === "media" && <ClientMediaPage client={currentClient} access={operationalAccess} />}
       {tab === "playlists" && <ClientPlaylistsPage client={currentClient} access={operationalAccess} isAdmin={isAdmin} />}
       {tab === "screens" && <ClientScreensPage client={currentClient} access={operationalAccess} isAdmin={isAdmin} adminUser={adminUser} />}
@@ -7390,7 +7408,7 @@ function ClientInternalPanel({ client, onBack, hideBackButton = false, isAdmin =
   );
 }
 
-function ClientDashboard({ client, access = getClientPlanAccess(client), isMasterAccess = false, onNavigate }) {
+function ClientDashboard({ client, access = getClientPlanAccess(client), isMasterAccess = false, onInitialContentReady, onNavigate }) {
   const [media, setMedia] = useState([]);
   const [playlists, setPlaylists] = useState([]);
   const [screens, setScreens] = useState([]);
@@ -7425,6 +7443,7 @@ function ClientDashboard({ client, access = getClientPlanAccess(client), isMaste
       collection(db, "clients", client.id, "screens"),
       (snapshot) => {
         setScreens(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+        onInitialContentReady?.(client.id);
       }
     );
 
@@ -7433,7 +7452,7 @@ function ClientDashboard({ client, access = getClientPlanAccess(client), isMaste
       unsubPlaylists();
       unsubScreens();
     };
-  }, [client.id]);
+  }, [client.id, onInitialContentReady]);
 
   const financialModelActive = isFinancialModelActive(client);
   useEffect(() => {
@@ -7894,7 +7913,12 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
   const [editingMedia, setEditingMedia] = useState(null);
   const mediaEditorRef = useRef(null);
   const mediaFileInputRef = useRef(null);
+  const mediaSaveInFlightRef = useRef(false);
+  const mediaUploadCommitterRef = useRef(null);
   const uploadPreviewLifecycleRef = useRef(null);
+  if (!mediaUploadCommitterRef.current) {
+    mediaUploadCommitterRef.current = createMediaUploadCommitter();
+  }
   if (!uploadPreviewLifecycleRef.current) {
     uploadPreviewLifecycleRef.current = createUploadPreviewLifecycle();
   }
@@ -7948,6 +7972,10 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
         }));
 
         setMediaList(list);
+      },
+      (error) => {
+        console.log("Não foi possível atualizar a biblioteca de mídias:", error);
+        showMediaNotice("Não foi possível atualizar a biblioteca. Verifique a conexão e tente novamente.", "danger");
       }
     );
 
@@ -8260,6 +8288,11 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
 
     if (!requirePlanPermission(access, "canUpload", "enviar novas mídias")) return;
     if (!validateMediaFile(form.file)) return;
+    if (mediaSaveInFlightRef.current) return;
+
+    mediaSaveInFlightRef.current = true;
+    let uploadResult = null;
+    let mediaDocumentCreationFailed = false;
 
     try {
       setUploading(true);
@@ -8274,8 +8307,8 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
         uploadedByEmail: normalizeEmail(auth.currentUser?.email || ""),
       };
 
-      async function saveMediaDocument(downloadURL) {
-        await addDoc(collection(db, "clients", client.id, "media"), {
+      function buildMediaDocument(downloadURL) {
+        return {
           title: form.title.trim(),
           duration,
           type: form.type,
@@ -8302,10 +8335,10 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
           libraryPurpose: "playback",
           sourceContext: "media-page",
           createdAt: serverTimestamp(),
-        });
+        };
       }
 
-      const uploadResult = await uploadStorageAsset({
+      uploadResult = await uploadStorageAsset({
         path: storagePath,
         file: form.file,
         contentType: getUploadContentType(form.file),
@@ -8313,13 +8346,38 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
         onProgress: setProgress,
       });
       setProgress(100);
-      await saveMediaDocument(uploadResult.publicUrl || uploadResult.url);
+      await mediaUploadCommitterRef.current.commit({
+        payload: buildMediaDocument(uploadResult.publicUrl || uploadResult.url),
+        createDocument: async (payload) => {
+          try {
+            return await addDoc(collection(db, "clients", client.id, "media"), payload);
+          } catch (error) {
+            mediaDocumentCreationFailed = true;
+            throw error;
+          }
+        },
+        readDocumentFromServer: getDocFromServer,
+        reconcile: (confirmedItem) => {
+          setMediaList((current) => reconcileMediaLibrary(current, confirmedItem));
+        },
+      });
       resetMediaForm();
       showMediaUploadSuccess("Mídia enviada com sucesso");
     } catch (error) {
       console.log(error);
+      if (uploadResult?.storagePath && mediaDocumentCreationFailed) {
+        try {
+          await deleteStoredAsset({
+            storagePath: uploadResult.storagePath,
+            storageProvider: uploadResult.storageProvider || "firebase",
+          });
+        } catch (cleanupError) {
+          console.log("Não foi possível remover o upload sem registro:", cleanupError);
+        }
+      }
       alert(getUploadErrorMessage(error));
     } finally {
+      mediaSaveInFlightRef.current = false;
       setUploading(false);
     }
   }
@@ -10168,6 +10226,7 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
   const [rebindDialog, setRebindDialog] = useState(null);
   const [exitTvTarget, setExitTvTarget] = useState(null);
   const [exitTvSending, setExitTvSending] = useState(false);
+  const [pendingScreenDeletion, setPendingScreenDeletion] = useState(null);
   const [screenSuccessNotice, setScreenSuccessNotice] = useState("");
   const screenEditorRef = useRef(null);
   const remoteNavigationPendingRef = useRef(new Set());
@@ -10457,25 +10516,27 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
     }
   }
 
-  async function deleteScreen(id) {
+  function requestScreenDeletion(screen) {
     if (!requirePlanPermission(access, "canEditScreens", "excluir telas")) return;
+    setPendingScreenDeletion({ screen, deleting:false });
+  }
 
-    const screenToDelete = screens.find((screen) => screen.id === id);
-    const confirmed = window.confirm(
-      `Tem certeza que deseja excluir a tela "${screenToDelete?.name || "sem nome"}"?\n\nEsta ação não poderá ser desfeita.`
-    );
-
-    if (!confirmed) return;
+  async function confirmScreenDeletion() {
+    const screen = pendingScreenDeletion?.screen;
+    if (!screen || pendingScreenDeletion.deleting) return;
 
     try {
-      await deleteDoc(doc(db, "clients", client.id, "screens", id));
+      setPendingScreenDeletion((current) => current ? { ...current, deleting:true } : current);
+      await deleteDoc(doc(db, "clients", client.id, "screens", screen.id));
 
-      if (screenToDelete?.code) {
-        await deleteDoc(doc(db, "tv_codes", screenToDelete.code));
+      if (screen.code) {
+        await deleteDoc(doc(db, "tv_codes", screen.code));
       }
+      setPendingScreenDeletion(null);
     } catch (error) {
       console.log(error);
       alert("Erro ao excluir tela.");
+      setPendingScreenDeletion((current) => current ? { ...current, deleting:false } : current);
     }
   }
 
@@ -10985,7 +11046,7 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
                       Editar tela
                     </button>
 
-                    <button className="delete-button" onClick={() => deleteScreen(screen.id)}>
+                    <button className="delete-button" onClick={() => requestScreenDeletion(screen)}>
                       <Trash2 size={16} />
                       Excluir
                     </button>
@@ -10996,6 +11057,19 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
           })
         )}
       </section>
+
+      {pendingScreenDeletion && <PortalModal
+        title="Excluir tela?"
+        message={`Você está prestes a excluir a tela "${pendingScreenDeletion.screen?.name || "sem nome"}".`}
+        details={["Esta ação é permanente e não poderá ser desfeita."]}
+        confirmLabel="Excluir definitivamente"
+        confirmDisabled={pendingScreenDeletion.deleting}
+        danger
+        onConfirm={confirmScreenDeletion}
+        onClose={() => {
+          if (!pendingScreenDeletion.deleting) setPendingScreenDeletion(null);
+        }}
+      />}
 
       {exitTvTarget && <ExitTvConfirmationModal
         screen={exitTvTarget}
@@ -12751,7 +12825,7 @@ function ClientTemplatesPage({ client, access = getClientPlanAccess(client), isA
         />
       )}
 
-      <section className="templates-builder-grid">
+      <section className="templates-builder-grid templates-v1-editor-grid">
         <div className="templates-editor-panel">
           <div className="playlist-editor-header">
             <div>

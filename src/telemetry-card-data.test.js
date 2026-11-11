@@ -135,7 +135,16 @@ test("cache failure diagnostics preserve missing data and validate existing fiel
 
 test("content type stays separate from effective playback origin", () => {
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V2", currentMediaSource:"TEMPLATE" } } }), {
-    contentType:"Template", originKey:"unknown", originLabel:"Não medida", originClassName:"unknown",
+    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V1", currentMediaSource:"UNKNOWN" } } }), {
+    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"", currentMediaSource:"TEMPLATE" } } }), {
+    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
+  });
+  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{} } }), {
+    contentType:"Não informado", originKey:"unknown", originLabel:"Não medida", originClassName:"unknown",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"LOCAL" } } }), {
     contentType:"Mídia", originKey:"local", originLabel:"Local", originClassName:"local",
@@ -144,7 +153,7 @@ test("content type stays separate from effective playback origin", () => {
     contentType:"Mídia", originKey:"remote", originLabel:"Remota", originClassName:"internet",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"FALLBACK" } } }), {
-    contentType:"Mídia", originKey:"fallback", originLabel:"Remota (fallback)", originClassName:"fallback",
+    contentType:"Mídia", originKey:"fallback", originLabel:"Fallback", originClassName:"fallback",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"MIXED" } } }), {
     contentType:"Mídia", originKey:"mixed", originLabel:"Híbrida", originClassName:"mixed",

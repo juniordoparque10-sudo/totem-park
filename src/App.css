@@ -14451,6 +14451,11 @@ button.premium-stat-card{width:100%;font:inherit;text-align:left;color:inherit;c
   overflow-y: visible;
 }
 
+.content:has(.templates-v1-editor-grid) {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
 .layout:has(.templates-library-tabs) > .sidebar {
   flex-shrink: 0;
 }
@@ -14458,6 +14463,18 @@ button.premium-stat-card{width:100%;font:inherit;text-align:left;color:inherit;c
 .content:has(.templates-library-tabs) .tpv2-workspace,
 .content:has(.templates-library-tabs) .tpv2-editor-grid {
   overflow: visible;
+}
+
+.templates-v1-editor-grid {
+  overflow: visible;
+  transform: none;
+  align-items: stretch;
+}
+
+.templates-v1-editor-grid > .templates-preview-panel {
+  position: sticky;
+  top: 20px;
+  align-self: start;
 }
 
 .templates-library-tabs ~ .templates-builder-grid {
@@ -14506,6 +14523,16 @@ button.premium-stat-card{width:100%;font:inherit;text-align:left;color:inherit;c
 }
 
 @media (max-width: 1200px) {
+  .templates-v1-editor-grid {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .templates-v1-editor-grid > .templates-preview-panel {
+    order: -1;
+    width: 100%;
+  }
+
   .templates-library-tabs ~ .templates-builder-grid {
     grid-template-areas:
       "preview"

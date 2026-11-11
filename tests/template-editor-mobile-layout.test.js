@@ -3,15 +3,31 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const css = readFileSync(new URL("../src/App.css", import.meta.url), "utf8");
+const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+
+test("legacy editor owns a scoped sticky preview contract", () => {
+  assert.match(
+    app,
+    /libraryTab === "v2"[\s\S]*?<section className="templates-builder-grid templates-v1-editor-grid">/,
+  );
+  assert.match(
+    css,
+    /\.templates-v1-editor-grid\s*\{[^}]*overflow:\s*visible;[^}]*transform:\s*none;[^}]*align-items:\s*stretch;/s,
+  );
+  assert.match(
+    css,
+    /\.templates-v1-editor-grid > \.templates-preview-panel\s*\{[^}]*position:\s*sticky;[^}]*top:\s*20px;[^}]*align-self:\s*start;/s,
+  );
+});
 
 test("template page does not create an accidental scroll container", () => {
   assert.match(
     css,
     /\.content:has\(\.templates-library-tabs\)\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-y:\s*visible;/s,
   );
-  assert.doesNotMatch(
+  assert.match(
     css,
-    /\.content:has\(\.templates-library-tabs\)\s*\{[^}]*overflow-x:\s*(?:hidden|clip)/,
+    /\.content:has\(\.templates-v1-editor-grid\)\s*\{[^}]*overflow-x:\s*clip;[^}]*overflow-y:\s*visible;/s,
   );
   assert.match(
     css,
@@ -27,6 +43,14 @@ test("legacy and V2 mobile previews remain sticky below navigation", () => {
   assert.match(
     css,
     /@media \(max-width:\s*1200px\)[\s\S]*?\.templates-library-tabs ~ \.templates-builder-grid > \.templates-preview-panel,[\s\S]*?\.tpv2-preview-panel\s*\{[^}]*position:\s*sticky;/,
+  );
+  assert.match(
+    css,
+    /@media \(max-width:\s*1200px\)[\s\S]*?\.templates-v1-editor-grid\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/,
+  );
+  assert.match(
+    css,
+    /@media \(max-width:\s*1200px\)[\s\S]*?\.templates-v1-editor-grid > \.templates-preview-panel\s*\{[^}]*order:\s*-1;[^}]*width:\s*100%;/,
   );
 });
 
