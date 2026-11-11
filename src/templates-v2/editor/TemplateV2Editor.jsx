@@ -17,6 +17,7 @@ import {
   DIGITAL_MENU_TYPE,
   KPI_INDICATORS_TYPE,
   QR_INTERACTION_TYPE,
+  applySavedTemplateV2Draft,
   cloneTemplateV2Config,
   createTemplateV2Document,
   getPublishedTemplateV2View,
@@ -154,9 +155,11 @@ export default function TemplateV2Editor({ client, access, entitlement = { allow
     try {
       const draftRevision = revision("draft");
       if (selected) {
+        const savedName = name.trim() || definition?.label || "Template V2";
+        const savedDraft = cloneTemplateV2Config(draftState.editorDraft);
         await updateDoc(doc(db, "clients", client.id, "templates", selected.id), {
-          "identity.name": name.trim() || definition?.label || "Template V2",
-          draft: cloneTemplateV2Config(draftState.editorDraft),
+          "identity.name": savedName,
+          draft: savedDraft,
           ...(!selected.published ? {
             orientation,
             aspectRatio: orientation === "Retrato" ? "9:16" : "16:9",
@@ -164,7 +167,13 @@ export default function TemplateV2Editor({ client, access, entitlement = { allow
           "status.draftRevision": draftRevision,
           updatedAt: serverTimestamp(),
         });
-        draftState.markSaved(draftState.editorDraft);
+        setTemplates((current) => applySavedTemplateV2Draft(current, {
+          templateId:selected.id,
+          name:savedName,
+          draft:savedDraft,
+          draftRevision,
+        }));
+        draftState.markSaved(savedDraft);
       } else {
         const base = createTemplateV2Document({ name: name.trim() || definition?.label || "Template V2", type: activeType, draft: draftState.editorDraft });
         const created = await addDoc(collection(db, "clients", client.id, "templates"), { ...base, status: { ...base.status, draftRevision }, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });

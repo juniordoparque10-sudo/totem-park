@@ -301,3 +301,12 @@ export function getTemplateV2LibraryPreviewState(template = {}) {
     versionKey:`${template.id || "template"}:${source}:${revision || templateV2PreviewFingerprint(config)}`,
   };
 }
+
+export function applySavedTemplateV2Draft(templates = [], { templateId, name, draft, draftRevision } = {}) {
+  return templates.map((template) => template.id !== templateId ? template : {
+    ...template,
+    identity:{ ...(template.identity || {}), name },
+    draft:cloneTemplateV2Config(draft),
+    status:{ ...(template.status || {}), draftRevision },
+  });
+}
