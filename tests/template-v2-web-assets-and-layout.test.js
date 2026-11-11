@@ -92,10 +92,10 @@ test("origin badge keeps one non-wrapping visual contract without moving its tab
     assert.match(portalTheme, new RegExp(`\\.origin-badge\\.${className}::before\\s*\\{[^}]*mask-image:\\s*url\\(`, "s"));
     assert.match(portalTheme, new RegExp(`\\.origin-badge\\.${className}::after\\s*\\{[^}]*content:\\s*"${label}"`, "s"));
   }
-  assert.match(portalTheme, /\.origin-badge\.template::after\s*\{[^}]*min-width:\s*0[^}]*white-space:\s*normal[^}]*\}/s);
-  assert.match(portalTheme, /\.origin-badge\.unknown\s*\{[^}]*gap:\s*4px[^}]*padding-inline:\s*5px[^}]*\}/s);
-  assert.match(portalTheme, /\.origin-badge\.unknown::before\s*\{[^}]*width:\s*12px[^}]*flex:\s*0 0 12px[^}]*\}/s);
-  assert.match(portalTheme, /\.origin-badge\.unknown::after\s*\{[^}]*font-size:\s*0\.64rem[^}]*white-space:\s*normal[^}]*\}/s);
+  const originGeometryOverrides = portalTheme.match(/\.origin-badge\.(?:local|internet|template|unknown)(?:::(?:before|after))?\s*\{[^}]*\}/g) || [];
+  for (const rule of originGeometryOverrides) {
+    assert.doesNotMatch(rule, /(?:gap|padding|width|height|flex|font-size|line-height|text-align|white-space)\s*:/);
+  }
   assert.match(telemetryDashboard, /<span className="telemetry-origin-cell"><b className=\{`origin-badge \$\{playback\.originClassName\}`\}>Origem efetiva: \{playback\.originLabel\}<\/b><small>/);
   assert.match(appCss, /grid-template-columns:minmax\(72px,\.62fr\) minmax\(0,1fr\) minmax\(0,1fr\) minmax\(0,1\.12fr\) minmax\(70px,\.72fr\)/);
 });
