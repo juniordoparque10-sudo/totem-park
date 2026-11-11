@@ -24,7 +24,7 @@ test("screen update and scheduled playlist save use the existing visual toast", 
   const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   assert.doesNotMatch(app, /alert\("Tela atualizada com sucesso!"\)/);
   assert.match(app, /<PortalSuccessToast message=\{screenSuccessNotice\}/);
-  assert.match(app, /showPlaylistSuccess\("Programação agendada (salva|atualizada) com sucesso"\)/);
+  assert.match(app, /showSavedPlaylistNotice\("Programação agendada (salva|atualizada) com sucesso"\)/);
   assert.doesNotMatch(app, /alert\("Tela cadastrada com sucesso!"\)/);
   assert.match(app, /setScreenSuccessNotice\("Tela cadastrada com sucesso"\)/);
 });
