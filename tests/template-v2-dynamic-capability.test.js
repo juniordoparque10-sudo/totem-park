@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getDynamicPlaylistCapability, supportsDynamicTemplatesV2 } from "../src/templates-v2/playlist-capability.js";
+import { getDynamicPlaylistCapability, getDynamicPlaylistPreparation, supportsDynamicTemplatesV2 } from "../src/templates-v2/playlist-capability.js";
 import * as playlistCapability from "../src/templates-v2/playlist-capability.js";
 
 test("exige capacidade dinâmica explícita e não infere por versionCode", () => {
@@ -212,4 +212,62 @@ test("conteúdo consolidado novo exige capacidade mas documento legado do mesmo 
 test("revalidação é atômica para atualização de playlist atribuída",()=>{
   const result=getDynamicPlaylistCapability([{templateType:"digital-menu",dynamicTemplate:true}],[{id:"web",connectedDeviceId:"web-a",capabilities:{deviceId:"web-a",platform:"WEB",templatesV2DynamicPhase1:true}},{id:"old",versionCode:51}]);
   assert.deepEqual(result.blockedScreens.map((screen)=>screen.id),["old"]);
+});
+
+test("preparação da VERT aceita Notícias V2 com Kimura Vertical desvinculada", () => {
+  const kimura = {
+    id:"ynIitaJi90zqc6oYBAea",
+    name:"Kimura Vertical",
+    playlistId:"BIGurrS1ADhyufcCpNhy",
+    capabilities:{
+      deviceId:"dda55495-f05a-4f90-9a04-7e26b01b38d9",
+      platform:"ANDROID",
+      packageName:"br.com.parksolutions.totempark",
+      versionCode:70,
+      playlistItemNavigation:true,
+      templatesV2:true,
+      templatesV2DynamicPhase1:true,
+    },
+  };
+
+  const result = getDynamicPlaylistPreparation([{ templateType:"news-editorial-dynamic" }], [kimura]);
+
+  assert.equal(result.allowed, true);
+  assert.equal(result.required, true);
+  assert.deepEqual(result.warningScreens.map((screen) => screen.id), ["ynIitaJi90zqc6oYBAea"]);
+  assert.equal(supportsDynamicTemplatesV2(kimura), false, "reprodução continua protegida sem binding ACTIVE");
+});
+
+test("preparação distingue Player offline compatível de Player incompatível", () => {
+  const compatibleOffline = {
+    id:"offline-v70",
+    clientId:"client-a",
+    status:"offline",
+    connectedDeviceId:"device-v70",
+    capabilities:{ deviceId:"device-v70",platform:"ANDROID",packageName:"br.com.parksolutions.totempark",versionCode:70,playlistItemNavigation:true,templatesV2:true,templatesV2DynamicPhase1:true },
+    playerBinding:{ id:"auth-v70",status:"ACTIVE",clientId:"client-a",screenId:"offline-v70",deviceId:"device-v70" },
+  };
+  const incompatible = { id:"old-player", clientId:"client-a", versionCode:55 };
+
+  const result = getDynamicPlaylistPreparation([{ templateType:"news-editorial-dynamic" }], [compatibleOffline, incompatible]);
+
+  assert.equal(result.allowed, true);
+  assert.deepEqual(result.warningScreens.map((screen) => screen.id), ["old-player"]);
+  assert.equal(supportsDynamicTemplatesV2(compatibleOffline), true, "estado offline não invalida identidade e capacidades comprovadas");
+});
+
+test("preparação compartilhada aceita telas mistas sem enfraquecer binding revogado", () => {
+  const compatible = { id:"web",connectedDeviceId:"web-device",capabilities:{deviceId:"web-device",platform:"WEB",templatesV2DynamicPhase1:true} };
+  const revoked = { id:"revoked",clientId:"client-a",connectedDeviceId:"revoked-device",capabilities:{deviceId:"revoked-device",platform:"ANDROID",packageName:"br.com.parksolutions.totempark",versionCode:70,playlistItemNavigation:true,templatesV2:true,templatesV2DynamicPhase1:true},playerBinding:{status:"REVOKED",clientId:"client-a",screenId:"revoked",deviceId:"revoked-device"} };
+
+  const result = getDynamicPlaylistPreparation([{ templateType:"market-premium" }], [compatible, revoked]);
+
+  assert.equal(result.allowed, true);
+  assert.deepEqual(result.warningScreens.map((screen) => screen.id), ["revoked"]);
+  assert.equal(supportsDynamicTemplatesV2(revoked), false);
+});
+
+test("preparação sem telas ou sem conteúdo dinâmico não cria aviso falso", () => {
+  assert.deepEqual(getDynamicPlaylistPreparation([{ templateType:"news-editorial-dynamic" }], []), { allowed:true, required:true, warningScreens:[] });
+  assert.deepEqual(getDynamicPlaylistPreparation([{ templateType:"news-editorial" }], [{ id:"old",versionCode:51 }]), { allowed:true, required:false, warningScreens:[] });
 });

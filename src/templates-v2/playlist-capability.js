@@ -56,3 +56,12 @@ export function getDynamicPlaylistCapability(items = [], screens = []) {
   const blockedScreens = requiresDynamic ? screens.filter((screen) => !supportsDynamicTemplatesV2(screen)) : [];
   return { required: requiresDynamic, allowed: blockedScreens.length === 0, blockedScreens };
 }
+
+export function getDynamicPlaylistPreparation(items = [], screens = []) {
+  const capability = getDynamicPlaylistCapability(items, screens);
+  return {
+    allowed:true,
+    required:capability.required,
+    warningScreens:capability.blockedScreens,
+  };
+}
