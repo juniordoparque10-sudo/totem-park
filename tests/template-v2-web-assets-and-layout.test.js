@@ -60,6 +60,11 @@ test("overlay affects the full image in landscape and portrait", () => {
   assert.match(rendererCss, /\.tpv2-root\.is-portrait \.tpv2-media-shade[^}]*var\(--tpv2-overlay\)/);
 });
 
+test("weather portrait keeps brand together and moves the city below it", () => {
+  assert.match(rendererCss, /\.tpv2-weather-premium\.is-portrait \.tpv2-weather-shell>header\{[^}]*flex-wrap:wrap/);
+  assert.match(rendererCss, /\.tpv2-weather-premium\.is-portrait \.tpv2-weather-shell>header>span:last-child\{[^}]*flex-basis:100%/);
+});
+
 test("client snapshot refresh preserves screen rows instead of rebuilding the list", () => {
   assert.doesNotMatch(app, /setScreensData\(\[\]\);\s*setPlaylistsData\(\[\]\)/);
   assert.match(app, /setScreensData\(\(previous\) => previous\.filter\(\(screen\) => activeClientIds\.has\(screen\.clientId\)\)\)/);

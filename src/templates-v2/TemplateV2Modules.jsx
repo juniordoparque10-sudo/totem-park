@@ -75,9 +75,9 @@ export function TemplateMedia({ asset, fit = "cover", position = "center", mode 
   return <img ref={imageRef} src={assetUrl} alt="" style={{ objectFit:fit, objectPosition:position }} onLoad={(event) => confirmVisualReady(event.currentTarget)} />;
 }
 
-export function TemplateLogo({ asset, name }) {
+export function TemplateLogo({ asset, name, showLogo = true, showName = true }) {
   const assetUrl = getTemplateV2ImageAssetUrl(asset);
-  return <>{assetUrl ? <img src={assetUrl} alt="" /> : <span className="tpv2-brand-mark">TP</span>}<strong>{name}</strong></>;
+  return <>{showLogo && (assetUrl ? <img src={assetUrl} alt="" /> : <span className="tpv2-brand-mark">TP</span>)}{showName && <strong>{name}</strong>}</>;
 }
 
 export function TemplateCTA({ config = {} }) { return config.enabled ? <span className="tpv2-cta">{config.label || "Saiba mais"}</span> : null; }
