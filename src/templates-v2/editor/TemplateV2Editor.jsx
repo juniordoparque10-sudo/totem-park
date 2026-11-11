@@ -47,7 +47,7 @@ import { getConfiguredTemplateWeatherCity } from "../weather-city";
 import { classifyTemplateUpload, getTemplateEditorResources, isTemplateResource } from "../../media-library-purpose";
 import NewsEditorialDynamicEditorFields, { NewsEditorialDynamicAppearanceFields } from "../news-editorial-dynamic/NewsEditorialDynamicEditorFields";
 import MarketPremiumEditorFields from "../market-premium/MarketPremiumEditorFields";
-import { getDynamicPlaylistCapability } from "../playlist-capability";
+import { getDynamicPlaylistPreparation } from "../playlist-capability";
 import SmartLobbyEditorFields from "../smart-lobby/SmartLobbyEditorFields";
 import AgendaInfoEditorFields from "../agenda-info/AgendaInfoEditorFields";
 import PromotionCampaignEditorFields from "../promotion-campaign/PromotionCampaignEditorFields";
@@ -137,14 +137,14 @@ export default function TemplateV2Editor({ client, access, entitlement = { allow
   /* eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
   useEffect(() => { setName(selected ? getTemplateV2Name(selected) : (definition?.label || "Hero Business")); }, [selected?.id, selected?.status?.draftRevision, definition?.label]);
 
-  function getDynamicPublicationCapability(item) {
+  function getDynamicPublicationPreparation(item) {
     const templateId = item?.id || "";
     const type = item?.identity?.templateType || item?.templateType || activeType;
     const linkedPlaylists = getTemplatePlaylistUsage(playlists, templateId);
     const linkedIds = new Set(linkedPlaylists.map((playlist) => playlist.id));
     const scheduledIds = new Set(linkedPlaylists.flatMap((playlist) => playlist.targetScreenIds || []));
     const linkedScreens = screens.filter((screen) => linkedIds.has(screen.playlistId) || scheduledIds.has(screen.id));
-    return getDynamicPlaylistCapability([{ templateType:type,dynamicTemplate:item?.draft?.dynamicTemplate === true || item?.published?.dynamicTemplate === true || draftState.editorDraft?.dynamicTemplate === true }], linkedScreens);
+    return getDynamicPlaylistPreparation([{ templateType:type,dynamicTemplate:item?.draft?.dynamicTemplate === true || item?.published?.dynamicTemplate === true || draftState.editorDraft?.dynamicTemplate === true }], linkedScreens);
   }
 
   async function saveDraft() {
@@ -212,15 +212,17 @@ export default function TemplateV2Editor({ client, access, entitlement = { allow
     if (draftState.isDirty) { setMessage("Salve as alterações do rascunho antes de publicar."); return; }
     if (activeType === SPORTS_PREMIUM_TYPE) { const sports = normalizeSportsV2Config(draftState.persistedDraft.sports); if (sports.mode === SPORTS_V2_MODES.ROTATION && !getSportsV2Timing(sports,draftState.persistedDraft.display.duration).valid) { setMessage("A soma dos tempos por esporte deve ser igual à duração total do template."); return; } }
     if (access?.canEditTemplates === false) { setMessage("Seu plano não permite publicar templates."); return; }
-    const capability = getDynamicPublicationCapability(selected);
-    if (!capability.allowed) { setMessage(`Atualize o Player das telas incompatíveis antes de publicar: ${capability.blockedScreens.map((screen)=>screen.name||screen.title||screen.id).join(", ")}. Nenhuma publicação foi alterada.`); return; }
+    const preparation = getDynamicPublicationPreparation(selected);
     if (draftState.persistedDraft.media?.primary?.type === "video") { setMessage("Substitua o vídeo interno por uma imagem antes de publicar. Vídeo em Template V2 ainda está em homologação."); return; }
     setSaving(true); setMessage("");
     try {
       const published = cloneTemplateV2Config(draftState.persistedDraft);
       await writePublishedTemplate({ ...selected, identity: { ...selected.identity, name: name.trim() || definition?.label || "Template V2" } }, published);
       draftState.markPublished(published);
-      setMessage("Template publicado e disponível para seleção em playlists. Nenhuma tela foi alterada.");
+      const compatibilityNotice = preparation.warningScreens.length
+        ? ` Compatibilidade do Player pendente em: ${preparation.warningScreens.map((screen)=>screen.name||screen.title||screen.id).join(", ")}.`
+        : "";
+      setMessage(`Template publicado e disponível para seleção em playlists. Nenhuma tela foi alterada.${compatibilityNotice}`);
     } catch (error) { console.error(error); setMessage("Não foi possível publicar o template."); } finally { setSaving(false); }
   }
 
@@ -233,13 +235,15 @@ export default function TemplateV2Editor({ client, access, entitlement = { allow
   async function publishFromCard(item) {
     if (!entitlement.allowed || access?.canEditTemplates === false) { setMessage("Seu plano não permite publicar templates."); return; }
     const persistedDraft = getTemplateV2DraftConfig(item);
-    const capability = getDynamicPublicationCapability(item);
-    if (!capability.allowed) { setMessage(`Atualize o Player das telas incompatíveis antes de publicar: ${capability.blockedScreens.map((screen)=>screen.name||screen.title||screen.id).join(", ")}. Nenhuma publicação foi alterada.`); return; }
+    const preparation = getDynamicPublicationPreparation(item);
     if (persistedDraft.media?.primary?.type === "video") { openTemplate(item); setMessage("Substitua o vídeo interno por uma imagem antes de publicar."); return; }
     setSaving(true); setMessage("");
     try {
       await writePublishedTemplate(item, cloneTemplateV2Config(persistedDraft));
-      setMessage("Template publicado e disponível para seleção em playlists.");
+      const compatibilityNotice = preparation.warningScreens.length
+        ? ` Compatibilidade do Player pendente em: ${preparation.warningScreens.map((screen)=>screen.name||screen.title||screen.id).join(", ")}.`
+        : "";
+      setMessage(`Template publicado e disponível para seleção em playlists.${compatibilityNotice}`);
     } catch (error) { console.error(error); setMessage("Não foi possível publicar o template."); } finally { setSaving(false); }
   }
 
