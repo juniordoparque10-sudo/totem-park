@@ -249,7 +249,7 @@ import { loadTemplateV2DynamicData } from "./templates-v2/editor/template-v2-dyn
 import { normalizeRssText } from "./rss-text";
 import { buildRssProxyUrl } from "./rss-endpoint";
 import { getAndroidPlayerV2Capabilities, getTemplatesV2ScreenCapability, getWebPlayerV2Capabilities } from "./templates-v2/player-capability";
-import { attachActivePlayerBindings, getDynamicPlaylistCapability } from "./templates-v2/playlist-capability";
+import { attachActivePlayerBindings, getDynamicPlaylistPreparation } from "./templates-v2/playlist-capability";
 import { createPlaylistEditSnapshot, hasPlaylistEditChanges, isPlaylistEditSnapshotFor } from "./playlist-editor-state";
 import logo from "./assets/logo.png";
 import isotipo from "./assets/isotipo.png";
@@ -9420,14 +9420,15 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
         || (form.scheduleEnabled && form.targetScreenIds.includes(screen.id))
         || (editingPlaylist?.scheduleEnabled && editingPlaylist.targetScreenIds?.includes(screen.id))
       )).map(withActivePlayerBinding);
-      const dynamicCapability = getDynamicPlaylistCapability(selectedItems, capabilityScreens);
-      if (!dynamicCapability.allowed) {
-        setPortalNotice({
-          title: "Atualização do Player necessária",
-          message: `A playlist contém Templates V2 Dinâmicas ainda não suportadas por: ${dynamicCapability.blockedScreens.map((screen) => screen.name || screen.title || screen.id).join(", ")}. Nenhuma alteração foi salva.`,
-        });
-        return;
-      }
+      const dynamicPreparation = getDynamicPlaylistPreparation(selectedItems, capabilityScreens);
+      const showSavedPlaylistNotice = (message) => {
+        if (dynamicPreparation.warningScreens.length === 0) {
+          showPlaylistSuccess(message);
+          return;
+        }
+        const screenNames = dynamicPreparation.warningScreens.map((screen) => screen.name || screen.title || screen.id).join(", ");
+        showPlaylistNotice(`${message}. Compatibilidade do Player pendente em: ${screenNames}.`, "warning");
+      };
 
       const playlistData = {
         name: form.name,
@@ -9476,9 +9477,9 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
         );
 
         if (form.scheduleEnabled) {
-          showPlaylistSuccess("Programação agendada atualizada com sucesso");
+          showSavedPlaylistNotice("Programação agendada atualizada com sucesso");
         } else {
-          showPlaylistSuccess("Playlist atualizada com sucesso");
+          showSavedPlaylistNotice("Playlist atualizada com sucesso");
         }
       } else {
         await addDoc(collection(db, "clients", client.id, "playlists"), {
@@ -9487,9 +9488,9 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
         });
 
         if (form.scheduleEnabled) {
-          showPlaylistSuccess("Programação agendada salva com sucesso");
+          showSavedPlaylistNotice("Programação agendada salva com sucesso");
         } else {
-          showPlaylistSuccess("Playlist criada com sucesso");
+          showSavedPlaylistNotice("Playlist criada com sucesso");
         }
       }
 
@@ -9555,8 +9556,8 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
   function renderSelectableTemplateCard(template) {
     const templateV2 = isTemplateV2(template);
     const templateType = template.identity?.templateType || template.templateType || template.type;
-    const dynamicCapability = getDynamicPlaylistCapability([{ templateType,published:template.published,draft:template.draft,dynamicTemplate:template.dynamicTemplate }], playlistLinkedScreens);
-    const awaitingPlayerUpdate = templateV2 && (dynamicCapability.required ? !dynamicCapability.allowed : !templatesV2PlayerCapability.allowed);
+    const dynamicPreparation = getDynamicPlaylistPreparation([{ templateType,published:template.published,draft:template.draft,dynamicTemplate:template.dynamicTemplate }], playlistLinkedScreens);
+    const hasCompatibilityWarning = templateV2 && (dynamicPreparation.required ? dynamicPreparation.warningScreens.length > 0 : !templatesV2PlayerCapability.allowed);
     return (
       <button
         key={template.id}
@@ -9564,18 +9565,9 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
         className={
           isSelectedKey(getTemplateKey(template.id))
             ? "select-media-card selected"
-            : `select-media-card${awaitingPlayerUpdate ? " awaiting-player-update" : ""}`
+            : `select-media-card${hasCompatibilityWarning ? " awaiting-player-update" : ""}`
         }
-        onClick={() => {
-          if (awaitingPlayerUpdate) {
-            setPortalNotice({
-              title: "Disponível em breve",
-              message: "Este template estará disponível para suas telas após a próxima atualização do Totem Park Player. Sua playlist atual continuará funcionando normalmente.",
-            });
-            return;
-          }
-          toggleTemplate(template.id);
-        }}
+        onClick={() => toggleTemplate(template.id)}
       >
         {templateV2 ? <TemplateV2DynamicStage className={`playlist-preview-frame tpv2-picker-thumbnail ${template.orientation === "Retrato" ? "portrait" : "landscape"}`} template={template} config={template.published} orientation={template.orientation || "Paisagem"} mode="thumbnail" loadWeather={loadTemplateV2Weather} loadNews={loadTemplateV2News} /> : <TemplateScaledStage className={`playlist-preview-frame legacy-template-thumbnail ${template.orientation === "Retrato" ? "portrait" : "landscape"}`} orientation={template.orientation || "Paisagem"}><LegacyTemplateVisualPreview template={template} compact={false} /></TemplateScaledStage>}
 
@@ -9584,7 +9576,7 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
         <span>
           {getTemplateTypeLabel(template.type)} • {template.duration || 15}s • {getPreviewOrientationLabel(template)}
         </span>
-        {awaitingPlayerUpdate && <em>Disponível em breve</em>}
+        {hasCompatibilityWarning && <em>Compatibilidade pendente</em>}
       </button>
     );
   }
