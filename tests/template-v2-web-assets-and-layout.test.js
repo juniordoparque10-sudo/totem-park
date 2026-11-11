@@ -126,6 +126,13 @@ test("template names follow the visible logo instead of reserved logo width", ()
   assert.match(newsCss, /\.tpv2-news-dynamic \.news-dynamic-logo\{width:fit-content/);
 });
 
+test("library card styling is scoped away from rendered template articles", () => {
+  const css = fs.readFileSync(new URL("../src/templates-v2/editor/template-v2-editor.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /\.tpv2-published-strip article\{(?:overflow:hidden|cursor:pointer)/);
+  assert.match(css, /\.tpv2-published-strip>article\{overflow:hidden/);
+  assert.match(css, /\.tpv2-published-strip>article\{cursor:pointer/);
+});
+
 test("client snapshot refresh preserves screen rows instead of rebuilding the list", () => {
   assert.doesNotMatch(app, /setScreensData\(\[\]\);\s*setPlaylistsData\(\[\]\)/);
   assert.match(app, /setScreensData\(\(previous\) => previous\.filter\(\(screen\) => activeClientIds\.has\(screen\.clientId\)\)\)/);
