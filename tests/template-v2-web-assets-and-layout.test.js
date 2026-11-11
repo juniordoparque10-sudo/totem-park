@@ -67,7 +67,7 @@ test("origin badge keeps one non-wrapping visual contract without moving its tab
   assert.match(badgeRule, /box-sizing:\s*border-box/);
   assert.match(badgeRule, /align-items:\s*center/);
   assert.match(badgeRule, /justify-content:\s*center/);
-  assert.match(badgeRule, /gap:\s*6px/);
+  assert.match(badgeRule, /gap:\s*2px/);
   assert.match(badgeRule, /box-sizing:\s*border-box/);
   assert.match(badgeRule, /min-height:\s*30px/);
   assert.match(badgeRule, /max-width:\s*100%/);
