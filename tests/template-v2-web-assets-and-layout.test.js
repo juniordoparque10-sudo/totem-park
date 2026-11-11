@@ -9,6 +9,9 @@ const css = fs.readFileSync(new URL("../src/templates-v2/editor/template-v2-edit
 const rendererCss = fs.readFileSync(new URL("../src/templates-v2/template-v2.css", import.meta.url), "utf8");
 const templateLogoCss = fs.readFileSync(new URL("../src/templates-v2/template-logo.css", import.meta.url), "utf8");
 const sportsCss = fs.readFileSync(new URL("../src/templates-v2/sports-v2/sports-v2.css", import.meta.url), "utf8");
+const collectionCss = fs.readFileSync(new URL("../src/templates-v2/dynamic-collections/collection-renderer.css", import.meta.url), "utf8");
+const marketCss = fs.readFileSync(new URL("../src/templates-v2/market-premium/market-premium.css", import.meta.url), "utf8");
+const newsCss = fs.readFileSync(new URL("../src/templates-v2/news-editorial-dynamic/news-editorial-dynamic.css", import.meta.url), "utf8");
 const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
 const appCss = fs.readFileSync(new URL("../src/App.css", import.meta.url), "utf8");
 const portalTheme = fs.readFileSync(new URL("../src/portal-theme.css", import.meta.url), "utf8");
@@ -114,6 +117,13 @@ test("all V2 brands use the exact sports logo-to-name spacing", () => {
   assert.match(sportsCss, /\.sports-v2-brand \.tpv2-template-name\{[^}]*font-size:1\.7cqw/);
   assert.match(rendererCss, /\.tpv2-clock-pro header \.tpv2-template-name,\.tpv2-weather-shell header \.tpv2-template-name\{[^}]*font-size:clamp\(18px,2cqw,34px\)/);
   assert.match(modules, /<TemplateBrand[\s\S]*?showLogo=\{showLogo\}[\s\S]*?showName=\{showName\}/);
+});
+
+test("template names follow the visible logo instead of reserved logo width", () => {
+  assert.match(rendererCss, /\.tpv2-clock-pro header \.tpv2-template-logo__image,\.tpv2-weather-shell header \.tpv2-template-logo__image\{[^}]*width:auto[^}]*max-width:180px[^}]*height:64px/);
+  assert.match(collectionCss, /\.tpv2-collection \.collection-logo\{width:fit-content/);
+  assert.match(marketCss, /\.tpv2-market-premium \.market-logo\{width:fit-content/);
+  assert.match(newsCss, /\.tpv2-news-dynamic \.news-dynamic-logo\{width:fit-content/);
 });
 
 test("client snapshot refresh preserves screen rows instead of rebuilding the list", () => {
