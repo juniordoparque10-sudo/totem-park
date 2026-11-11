@@ -57,21 +57,36 @@ test("telemetry table uses stable screen ordering instead of heartbeat timestamp
 });
 
 test("origin badge keeps one non-wrapping visual contract without moving its table cell", () => {
-  const badgeRule = portalTheme.match(/\.origin-badge\s*\{[^}]*\}/g)?.at(-1) || "";
-  assert.match(badgeRule, /display:\s*inline-block/);
-  assert.match(badgeRule, /direction:\s*rtl/);
-  assert.match(badgeRule, /text-align:\s*left/);
+  const badgeRule = portalTheme.match(/\.origin-badge\s*\{[^}]*\}/g)?.find((rule) => /display:\s*inline-flex/.test(rule)) || "";
+  assert.match(badgeRule, /display:\s*inline-flex/);
+  assert.match(badgeRule, /align-items:\s*center/);
+  assert.match(badgeRule, /justify-content:\s*center/);
+  assert.match(badgeRule, /gap:\s*6px/);
   assert.match(badgeRule, /box-sizing:\s*border-box/);
-  assert.match(badgeRule, /min-height:\s*24px/);
+  assert.match(badgeRule, /min-height:\s*30px/);
   assert.match(badgeRule, /max-width:\s*100%/);
   assert.match(badgeRule, /border:\s*1px solid currentColor/);
   assert.match(badgeRule, /border-radius:\s*999px/);
-  assert.match(badgeRule, /font-size:\s*0\.6rem/);
+  assert.match(badgeRule, /font-size:\s*0/);
   assert.match(badgeRule, /font-weight:\s*800/);
-  assert.match(badgeRule, /line-height:\s*1\.2/);
-  assert.match(badgeRule, /white-space:\s*nowrap/);
-  assert.match(portalTheme, /\.origin-badge\.template\s*\{[^}]*font-size:\s*0[^}]*padding:\s*4px 2px[^}]*\}/s);
-  assert.match(portalTheme, /\.origin-badge\.template::after\s*\{[^}]*content:\s*"Execução de template"[^}]*\}/s);
+  assert.doesNotMatch(badgeRule, /text-overflow:\s*ellipsis/);
+  assert.doesNotMatch(badgeRule, /direction:\s*rtl/);
+  assert.match(portalTheme, /\.origin-badge::before\s*\{[^}]*background:\s*currentColor[^}]*mask-repeat:\s*no-repeat[^}]*\}/s);
+  assert.match(portalTheme, /\.origin-badge::after\s*\{[^}]*font-size:\s*0\.68rem[^}]*line-height:\s*1\.1[^}]*white-space:\s*nowrap[^}]*\}/s);
+  const states = [
+    ["local", "Local", "#34d399"],
+    ["internet", "Remota", "#fb7185"],
+    ["mixed", "Híbrida", "#c084fc"],
+    ["fallback", "Fallback", "#fbbf24"],
+    ["unknown", "Não medida", "#a5b4cf"],
+    ["template", "Execução de template", "#22d3ee"],
+  ];
+  for (const [className, label, color] of states) {
+    assert.match(portalTheme, new RegExp(`\\.origin-badge\\.${className}\\s*\\{[^}]*color:\\s*${color.replace("#", "\\#")}`, "s"));
+    assert.match(portalTheme, new RegExp(`\\.origin-badge\\.${className}::before\\s*\\{[^}]*mask-image:\\s*url\\(`, "s"));
+    assert.match(portalTheme, new RegExp(`\\.origin-badge\\.${className}::after\\s*\\{[^}]*content:\\s*"${label}"`, "s"));
+  }
+  assert.match(portalTheme, /\.origin-badge\.template::after\s*\{[^}]*min-width:\s*0[^}]*white-space:\s*normal[^}]*\}/s);
   assert.match(telemetryDashboard, /<span className="telemetry-origin-cell"><b className=\{`origin-badge \$\{playback\.originClassName\}`\}>Origem efetiva: \{playback\.originLabel\}<\/b><small>/);
   assert.match(appCss, /grid-template-columns:minmax\(72px,\.62fr\) minmax\(0,1fr\) minmax\(0,1fr\) minmax\(0,1\.12fr\) minmax\(70px,\.72fr\)/);
 });

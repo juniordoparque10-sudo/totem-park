@@ -153,7 +153,7 @@ test("content type stays separate from effective playback origin", () => {
     contentType:"Mídia", originKey:"remote", originLabel:"Remota", originClassName:"internet",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"FALLBACK" } } }), {
-    contentType:"Mídia", originKey:"fallback", originLabel:"Remota (fallback)", originClassName:"fallback",
+    contentType:"Mídia", originKey:"fallback", originLabel:"Fallback", originClassName:"fallback",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"MIXED" } } }), {
     contentType:"Mídia", originKey:"mixed", originLabel:"Híbrida", originClassName:"mixed",

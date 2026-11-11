@@ -3,7 +3,7 @@ import { isOperationalHeartbeatFresh } from "./operational-telemetry.js";
 const SOURCE_GROUPS = Object.freeze({
   LOCAL:{ key:"local", label:"Local", className:"local" },
   REMOTE:{ key:"remote", label:"Remota", className:"internet" },
-  FALLBACK:{ key:"fallback", label:"Remota (fallback)", className:"fallback" },
+  FALLBACK:{ key:"fallback", label:"Fallback", className:"fallback" },
   MIXED:{ key:"mixed", label:"Híbrida", className:"mixed" },
   TEMPLATE:{ key:"template", label:"Execução de template", className:"template" },
   UNKNOWN:{ key:"unknown", label:"Não medida", className:"unknown" },
