@@ -5,6 +5,7 @@ import { shouldRenderTemplateV2InternalVideo, shouldShowTemplateMediaPlaceholder
 import { getTemplateV2ImageAssetUrl } from "./player-preload";
 import { confirmTemplateImageForPaint } from "./player-execution";
 import { buildTickerContentModel, getTickerDurationSeconds } from "./ticker-speed";
+import TemplateBrand from "./TemplateLogo";
 
 let clockSnapshot = Date.now();
 let clockTimer = null;
@@ -77,7 +78,7 @@ export function TemplateMedia({ asset, fit = "cover", position = "center", mode 
 
 export function TemplateLogo({ asset, name, showLogo = true, showName = true }) {
   const assetUrl = getTemplateV2ImageAssetUrl(asset);
-  return <>{showLogo && (assetUrl ? <img src={assetUrl} alt="" /> : <span className="tpv2-brand-mark">TP</span>)}{showName && <strong>{name}</strong>}</>;
+  return <TemplateBrand src={assetUrl} name={name} showLogo={showLogo} showName={showName} fallback={<span className="tpv2-brand-mark">TP</span>} />;
 }
 
 export function TemplateCTA({ config = {} }) { return config.enabled ? <span className="tpv2-cta">{config.label || "Saiba mais"}</span> : null; }

@@ -98,4 +98,8 @@
 .tpv2-forecast-grid article{background:rgba(2,6,23,var(--tpv2-forecast-card-alpha,.42))}
 .tpv2-weather-premium.is-portrait .tpv2-weather-shell>header{flex-wrap:wrap}
 .tpv2-weather-premium.is-portrait .tpv2-weather-shell>header>strong{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.tpv2-clock-pro header .tpv2-brand-mark,.tpv2-weather-shell header .tpv2-brand-mark{display:grid}
+.tpv2-clock-pro header .tpv2-template-name,.tpv2-weather-shell header .tpv2-template-name{margin-right:auto;font-size:clamp(18px,2cqw,34px);text-transform:uppercase}
+.tpv2-weather-premium.is-portrait .tpv2-weather-shell .tpv2-template-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tpv2-weather-premium.is-portrait .tpv2-weather-shell>header>span:last-child{flex-basis:100%;margin-left:0;text-align:right}
