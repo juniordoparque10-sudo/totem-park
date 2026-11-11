@@ -59,6 +59,7 @@ test("telemetry table uses stable screen ordering instead of heartbeat timestamp
 test("origin badge keeps one non-wrapping visual contract without moving its table cell", () => {
   const badgeRule = portalTheme.match(/\.origin-badge\s*\{[^}]*\}/g)?.find((rule) => /display:\s*inline-flex/.test(rule)) || "";
   assert.match(badgeRule, /display:\s*inline-flex/);
+  assert.match(badgeRule, /box-sizing:\s*border-box/);
   assert.match(badgeRule, /align-items:\s*center/);
   assert.match(badgeRule, /justify-content:\s*center/);
   assert.match(badgeRule, /gap:\s*6px/);
@@ -79,7 +80,7 @@ test("origin badge keeps one non-wrapping visual contract without moving its tab
     ["mixed", "Híbrida", "#c084fc"],
     ["fallback", "Fallback", "#fbbf24"],
     ["unknown", "Não medida", "#a5b4cf"],
-    ["template", "Execução de template", "#22d3ee"],
+    ["template", "Template", "#22d3ee"],
   ];
   for (const [className, label, color] of states) {
     assert.match(portalTheme, new RegExp(`\\.origin-badge\\.${className}\\s*\\{[^}]*color:\\s*${color.replace("#", "\\#")}`, "s"));

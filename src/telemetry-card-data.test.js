@@ -135,13 +135,13 @@ test("cache failure diagnostics preserve missing data and validate existing fiel
 
 test("content type stays separate from effective playback origin", () => {
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V2", currentMediaSource:"TEMPLATE" } } }), {
-    contentType:"Template", originKey:"template", originLabel:"Execução de template", originClassName:"template",
+    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V1", currentMediaSource:"UNKNOWN" } } }), {
-    contentType:"Template", originKey:"template", originLabel:"Execução de template", originClassName:"template",
+    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"", currentMediaSource:"TEMPLATE" } } }), {
-    contentType:"Template", originKey:"template", originLabel:"Execução de template", originClassName:"template",
+    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
   });
   assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{} } }), {
     contentType:"Não informado", originKey:"unknown", originLabel:"Não medida", originClassName:"unknown",
