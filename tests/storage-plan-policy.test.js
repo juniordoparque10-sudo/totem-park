@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   STORAGE_PLAN_LIMIT_BYTES,
   canStoreUpload,
+  formatStorageSize,
   resolveClientStorageLimit,
 } from "../src/storage-plan-policy.js";
 
@@ -50,4 +51,13 @@ test("upload cabe exatamente na cota e é bloqueado ao ultrapassá-la", () => {
   assert.equal(canStoreUpload({ usedBytes: 199 * MB, fileSizeBytes: 1 * MB, limitBytes: 200 * MB }), true);
   assert.equal(canStoreUpload({ usedBytes: 199 * MB, fileSizeBytes: 1 * MB + 1, limitBytes: 200 * MB }), false);
   assert.equal(canStoreUpload({ usedBytes: 201 * MB, fileSizeBytes: 1, limitBytes: 200 * MB }), false);
+});
+
+test("cota fracionária em GB nunca é arredondada para um inteiro na apresentação", () => {
+  assert.equal(formatStorageSize(2.5 * GB, 0), "2,5 GB");
+  assert.equal(formatStorageSize(2.5 * GB, 2), "2,5 GB");
+  assert.equal(formatStorageSize(5 * GB, 0), "5 GB");
+  assert.equal(formatStorageSize(15 * GB, 0), "15 GB");
+  assert.equal(formatStorageSize(200 * MB, 0), "200.0 MB");
+  assert.equal(formatStorageSize(500 * MB, 0), "500.0 MB");
 });

@@ -34,3 +34,23 @@ export function canStoreUpload({ usedBytes, fileSizeBytes, limitBytes } = {}) {
   const limit = Math.max(0, Number(limitBytes) || 0);
   return used + fileSize <= limit;
 }
+
+export function formatStorageSize(bytes, fractionDigits = 2) {
+  const safeBytes = Math.max(0, Number(bytes) || 0);
+  if (safeBytes < STORAGE_GB) {
+    return `${(safeBytes / STORAGE_MB).toFixed(safeBytes ? 1 : 0)} MB`;
+  }
+
+  const valueInGb = safeBytes / STORAGE_GB;
+  const requestedDigits = Math.max(0, Number(fractionDigits) || 0);
+  if (Number.isInteger(valueInGb)) {
+    return `${valueInGb.toFixed(requestedDigits)} GB`;
+  }
+
+  const displayedValue = valueInGb
+    .toFixed(Math.max(1, requestedDigits))
+    .replace(/0+$/, "")
+    .replace(/\.$/, "")
+    .replace(".", ",");
+  return `${displayedValue} GB`;
+}

@@ -228,6 +228,7 @@ import {
   STORAGE_MB,
   STORAGE_PLAN_LIMIT_BYTES,
   canStoreUpload,
+  formatStorageSize,
   resolveClientStorageLimit,
 } from "./storage-plan-policy";
 import {
@@ -2546,12 +2547,6 @@ function getClientCacheRisk({ client, screens = [], activePlaylistWeightBytes = 
     label: "Baixo",
     message: "Cache e playlists dentro do esperado.",
   };
-}
-
-function formatStorageSize(bytes, fractionDigits = 2) {
-  const safeBytes = Math.max(0, Number(bytes) || 0);
-  if (safeBytes < STORAGE_GB) return `${(safeBytes / STORAGE_MB).toFixed(safeBytes ? 1 : 0)} MB`;
-  return `${(safeBytes / STORAGE_GB).toFixed(fractionDigits)} GB`;
 }
 
 function getCacheStatusLabel(screen = {}) {
