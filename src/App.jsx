@@ -120,7 +120,6 @@ import {
   getDocFromCache,
   getDocFromServer,
   getDocs,
-  getDocsFromServer,
   runTransaction,
   deleteField,
 } from "firebase/firestore";
@@ -5161,31 +5160,11 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
     }
 
     let serverConfirmed = false;
-    let refreshing = false;
     function receiveSnapshot(snapshot) {
       if (!active || (serverConfirmed && snapshot.metadata.fromCache)) return;
       if (!snapshot.metadata.fromCache) serverConfirmed = true;
       applyClientsSnapshot(snapshot);
     }
-    async function refreshClients() {
-      if (!active || refreshing) return;
-      refreshing = true;
-      try {
-        const snapshot = await getDocsFromServer(clientsRef);
-        receiveSnapshot(snapshot);
-      } catch (error) {
-        if (active) setClientsError(getFirestoreReadErrorMessage(error));
-      } finally {
-        refreshing = false;
-      }
-    }
-    function refreshVisibleClients() {
-      if (document.visibilityState === "visible") refreshClients();
-    }
-    refreshClients();
-    const refreshInterval = setInterval(refreshVisibleClients, 30000);
-    window.addEventListener("online", refreshClients);
-    document.addEventListener("visibilitychange", refreshVisibleClients);
 
     const unsubscribeClients = onSnapshot(
       clientsRef,
@@ -5199,9 +5178,6 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
 
     return () => {
       active = false;
-      clearInterval(refreshInterval);
-      window.removeEventListener("online", refreshClients);
-      document.removeEventListener("visibilitychange", refreshVisibleClients);
       unsubscribeClients();
       unsubScreens.forEach((unsub) => unsub());
       unsubPlaylists.forEach((unsub) => unsub());
@@ -6067,31 +6043,11 @@ function ClientsPage({ onOpenClient }) {
     }
 
     let serverConfirmed = false;
-    let refreshing = false;
     function receiveSnapshot(snapshot) {
       if (!active || (serverConfirmed && snapshot.metadata.fromCache)) return;
       if (!snapshot.metadata.fromCache) serverConfirmed = true;
       applyClientsSnapshot(snapshot);
     }
-    async function refreshClients() {
-      if (!active || refreshing) return;
-      refreshing = true;
-      try {
-        const snapshot = await getDocsFromServer(clientsRef);
-        receiveSnapshot(snapshot);
-      } catch (error) {
-        if (active) setClientsError(getFirestoreReadErrorMessage(error));
-      } finally {
-        refreshing = false;
-      }
-    }
-    function refreshVisibleClients() {
-      if (document.visibilityState === "visible") refreshClients();
-    }
-    refreshClients();
-    const refreshInterval = setInterval(refreshVisibleClients, 30000);
-    window.addEventListener("online", refreshClients);
-    document.addEventListener("visibilitychange", refreshVisibleClients);
 
     const unsubscribe = onSnapshot(
       clientsRef,
@@ -6105,9 +6061,6 @@ function ClientsPage({ onOpenClient }) {
 
     return () => {
       active = false;
-      clearInterval(refreshInterval);
-      window.removeEventListener("online", refreshClients);
-      document.removeEventListener("visibilitychange", refreshVisibleClients);
       unsubscribe();
     };
   }, []);
