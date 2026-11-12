@@ -224,6 +224,13 @@ import MaintenanceScreen from "./player/MaintenanceScreen";
 import PlayerStartupSplash from "./player/PlayerStartupSplash";
 import { deleteStoredAsset, getStorageAssetVersionMetadata, uploadStorageAsset } from "./storage-service";
 import {
+  STORAGE_GB,
+  STORAGE_MB,
+  STORAGE_PLAN_LIMIT_BYTES,
+  canStoreUpload,
+  resolveClientStorageLimit,
+} from "./storage-plan-policy";
+import {
   createUploadPreviewLifecycle,
   isStandalonePwa,
   recordUploadStage,
@@ -2320,8 +2327,6 @@ const TEMPLATE_VISIBILITY_OPTIONS = [
   ["showFooter", "Rodapé"],
 ];
 
-const STORAGE_GB = 1024 ** 3;
-const STORAGE_MB = 1024 ** 2;
 const DEFAULT_DEMO_TICKER_TEXT =
   "Demonstração Totem Park • Telas corporativas, playlists e comunicação visual em tempo real";
 
@@ -2333,7 +2338,7 @@ const COMMERCIAL_PLANS = {
     priceMonthly: 0,
     priceLabel: "R$ 0,00",
     screensLimit: 1,
-    storageLimitBytes: 500 * STORAGE_MB,
+    storageLimitBytes: STORAGE_PLAN_LIMIT_BYTES["Demonstração"],
     maxVideoSizeBytes: 50 * STORAGE_MB,
     maxImageSizeBytes: 10 * STORAGE_MB,
     premiumTemplates: false,
@@ -2356,7 +2361,7 @@ const COMMERCIAL_PLANS = {
     priceMonthly: 49.9,
     priceLabel: "R$ 49,90",
     screensLimit: 1,
-    storageLimitBytes: 5 * STORAGE_GB,
+    storageLimitBytes: STORAGE_PLAN_LIMIT_BYTES.Start,
     maxVideoSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 100 : 50) * STORAGE_MB,
     maxImageSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 10 : 5) * STORAGE_MB,
     premiumTemplates: false,
@@ -2378,7 +2383,7 @@ const COMMERCIAL_PLANS = {
     priceMonthly: 99,
     priceLabel: "R$ 99,00",
     screensLimit: 5,
-    storageLimitBytes: 20 * STORAGE_GB,
+    storageLimitBytes: STORAGE_PLAN_LIMIT_BYTES.Business,
     maxVideoSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 150 : 100) * STORAGE_MB,
     maxImageSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 20 : 10) * STORAGE_MB,
     premiumTemplates: true,
@@ -2400,7 +2405,7 @@ const COMMERCIAL_PLANS = {
     priceMonthly: 199,
     priceLabel: "R$ 199,00",
     screensLimit: 10,
-    storageLimitBytes: 50 * STORAGE_GB,
+    storageLimitBytes: STORAGE_PLAN_LIMIT_BYTES.Professional,
     maxVideoSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 200 : 150) * STORAGE_MB,
     maxImageSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 30 : 15) * STORAGE_MB,
     premiumTemplates: true,
@@ -2422,7 +2427,7 @@ const COMMERCIAL_PLANS = {
     priceMonthly: 299,
     priceLabel: "R$ 299,00",
     screensLimit: 30,
-    storageLimitBytes: 200 * STORAGE_GB,
+    storageLimitBytes: STORAGE_PLAN_LIMIT_BYTES.Enterprise,
     maxVideoSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 250 : 200) * STORAGE_MB,
     maxImageSizeBytes: (import.meta.env.VITE_APP_MODE === "player" ? 50 : 20) * STORAGE_MB,
     premiumTemplates: true,
@@ -2456,8 +2461,11 @@ function getPlanLimits(planName) {
 }
 
 function getClientStorageLimit(client) {
-  const customLimit = Number(client?.storageLimitBytes);
-  return customLimit > 0 ? customLimit : getPlanLimits(client?.plan).storageLimitBytes;
+  const planName = getPlanConfig(client?.plan).name;
+  return resolveClientStorageLimit({
+    planName,
+    storedLimitBytes: client?.storageLimitBytes,
+  });
 }
 
 function getClientMaxVideoSize(client) {
@@ -8001,7 +8009,7 @@ function ClientMediaPage({ client, access = getClientPlanAccess(client) }) {
       return false;
     }
 
-    if (storageUsedBytes + file.size > storageLimitBytes) {
+    if (!canStoreUpload({ usedBytes: storageUsedBytes, fileSizeBytes: file.size, limitBytes: storageLimitBytes })) {
       alert("Limite de armazenamento atingido. Remova arquivos ou faça upgrade do plano.");
       return false;
     }
