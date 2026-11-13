@@ -23,3 +23,31 @@ test("Player mounts the component only for the existing maintenance state", () =
   assert.match(app, /if \(blackoutMode\)/);
   assert.match(app, /if \(takeoverMessage\)/);
 });
+
+test("portrait-mode usa uma composicao 9 por 16 centralizada sem alterar a arte landscape", () => {
+  const component = fs.readFileSync(new URL("../src/player/MaintenanceScreen.jsx", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../src/player/maintenance-screen.css", import.meta.url), "utf8");
+
+  assert.match(component, /maintenance-screen__portrait/);
+  assert.match(component, /maintenance-screen__portrait-logo/);
+  assert.match(component, /maintenance-screen__portrait-title/);
+  assert.match(component, /maintenance-screen__portrait-message/);
+  assert.match(component, /maintenance-screen__portrait-credit/);
+  assert.match(css, /\.maintenance-screen__portrait\s*\{[^}]*display:none/);
+  assert.match(css, /\.maintenance-screen--portrait-mode \.maintenance-screen__portrait\s*\{[^}]*display:flex[^}]*aspect-ratio:9\/16/);
+  assert.match(css, /width:min\(100%,56\.25vh\)/);
+  assert.match(css, /height:min\(100%,177\.7778vw\)/);
+  assert.match(css, /\.maintenance-screen--portrait-mode>\.maintenance-screen__artwork\s*\{[^}]*display:none/);
+  assert.match(css, /\.maintenance-screen--portrait-mode>\.maintenance-screen__ring-cleanup[^}]*display:none/);
+  assert.match(css, /\.maintenance-screen--portrait-mode>\.maintenance-screen__progress-cleanup[^}]*display:none/);
+});
+
+test("portrait-mode reposiciona animacoes existentes sem criar keyframes paralelos", () => {
+  const css = fs.readFileSync(new URL("../src/player/maintenance-screen.css", import.meta.url), "utf8");
+
+  assert.match(css, /\.maintenance-screen--portrait-mode \.maintenance-screen__portrait \.maintenance-screen__motion-stage\s*\{/);
+  assert.match(css, /\.maintenance-screen--portrait-mode \.maintenance-screen__portrait-progress\s*\{/);
+  assert.equal((css.match(/@keyframes maintenance-ring-rotation/g) || []).length, 1);
+  assert.equal((css.match(/@keyframes maintenance-progress-fill/g) || []).length, 1);
+  assert.doesNotMatch(css, /@keyframes maintenance-portrait/);
+});
