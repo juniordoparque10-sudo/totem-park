@@ -173,6 +173,7 @@ import {
 import { readCachedPlayerDocument } from "./player-local-first";
 import { resolveClientDirectConfirmation, resolveClientSnapshot } from "./player-bootstrap-client";
 import { getPlaybackRemainingAfterWake, subscribePlayerRuntimeWake } from "./player-runtime-recovery";
+import { createWebVideoStallWatchdog } from "./web-video-stall-watchdog";
 import { createDecoderTransitionDiagnostics, describePlayerDiagnosticItem, installPlayerGlobalErrorDiagnostics, playerRuntimeDiagnostics } from "./player-runtime-diagnostics";
 import { buildPlayerVisibleLayers } from "./player-visible-layers";
 import { captureVideoTransitionFrame, shouldPrimeVideoTransitionFrame } from "./video-transition-frame";
@@ -15987,6 +15988,8 @@ function PlayerPage() {
   const trafficTelemetryRef = useRef(null);
   const telemetryHistoryRef = useRef(null);
   const trafficVideoOccurrencesRef = useRef(new WeakMap());
+  const webVideoStallActionsRef = useRef({ resume:() => {}, skip:() => {} });
+  const webVideoStallWatchdogRef = useRef(null);
   const telemetryTransitionRef = useRef("");
   const lastTelemetryHistorySyncRef = useRef(0);
   const transitionDiagnosticsRef = useRef(null);
@@ -16037,7 +16040,35 @@ function PlayerPage() {
       },
     });
   }
+  if (!isNativeApp() && !webVideoStallWatchdogRef.current) {
+    webVideoStallWatchdogRef.current = createWebVideoStallWatchdog({
+      isVisible:() => document.visibilityState === "visible",
+      onResume:(details) => webVideoStallActionsRef.current.resume(details),
+      onSkip:(details) => webVideoStallActionsRef.current.skip(details),
+      onDiagnostic:(event, details) => {
+        runtimeDiagnostics.emit(event, details);
+        if (event === "VIDEO_STALL_RECOVERY" || event === "VIDEO_STALL_ADVANCE") {
+          console.info("[TotemPark][WebVideoWatchdog]", event, details);
+        }
+      },
+    });
+  }
   const isAndroidSmartTv = isNativeApp() && isAndroidTv === true;
+
+  useEffect(() => {
+    if (isNativeApp() || !webVideoStallWatchdogRef.current) return undefined;
+    const handleVisibilityChange = () => webVideoStallWatchdogRef.current?.handleVisibilityChange();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      webVideoStallWatchdogRef.current?.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isNativeApp()) return;
+    webVideoStallWatchdogRef.current?.cancel({ reason: "media-change" });
+  }, [currentPlaybackExecutionId]);
 
   useEffect(() => {
     if (!(IS_OPERATIONAL_TELEMETRY_BUILD || IS_TEMPLATES_V2_DIAGNOSTIC_BUILD || !isNativeApp()) || !clientId || !codigo) return undefined;
@@ -17457,6 +17488,55 @@ function PlayerPage() {
     videoTransitionFrameExecutionRef.current = null;
     setReadyMediaKey("");
     goToNextMedia("ERROR");
+  }
+
+  webVideoStallActionsRef.current = {
+    resume:({ video, executionId, itemId, currentTime }) => {
+      if (!isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
+      runtimeDiagnostics.emit("VIDEO_STALL_RESUME_ATTEMPT", { executionId, itemId, currentTime });
+      try {
+        const playAttempt = video.play();
+        playAttempt?.catch((error) => {
+          runtimeDiagnostics.emit("VIDEO_STALL_RESUME_FAILED", {
+            executionId,
+            itemId,
+            errorName:error?.name || "play-failed",
+          });
+        });
+      } catch (error) {
+        runtimeDiagnostics.emit("VIDEO_STALL_RESUME_FAILED", {
+          executionId,
+          itemId,
+          errorName:error?.name || "play-failed",
+        });
+      }
+    },
+    skip:({ executionId, itemId, currentTime, reason }) => {
+      if (!isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
+      runtimeDiagnostics.emit("VIDEO_STALL_SKIP", { executionId, itemId, currentTime, reason });
+      skipFailedMedia();
+    },
+  };
+
+  function observeWebVideoStall(event, item, executionId, reason) {
+    if (!isNativeApp() && isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) {
+      webVideoStallWatchdogRef.current?.observeStall({
+        video:event.currentTarget,
+        executionId,
+        itemId:item.mediaId || item.id || "",
+        reason,
+      });
+    }
+  }
+
+  function observeWebVideoProgress(event, executionId) {
+    if (isNativeApp()) return;
+    webVideoStallWatchdogRef.current?.observeProgress({ video:event.currentTarget, executionId });
+  }
+
+  function cancelWebVideoStall(event, executionId, reason) {
+    if (isNativeApp()) return;
+    webVideoStallWatchdogRef.current?.cancel({ video:event.currentTarget, executionId, reason });
   }
 
   function getPlayerOrientationClass() {
@@ -19120,6 +19200,7 @@ function PlayerPage() {
           onTimeUpdate={(event) => {
             const video = event.currentTarget;
             recordVideoEvent("timeupdate", video, { ...jumpContext, expectedTransition: !isCurrent || transitionInProgressRef.current });
+            observeWebVideoProgress(event, executionId);
             if (
               isCurrent &&
               isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current) &&
@@ -19155,6 +19236,7 @@ function PlayerPage() {
           onAbort={(event) => captureVideoEvent("abort", event)}
           onEmptied={(event) => captureVideoEvent("emptied", event)}
           onEnded={(event) => {
+            cancelWebVideoStall(event, executionId, "ended");
             if (!isCurrent || pauseMode || !isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
             captureVideoEvent("ended", event);
             runtimeDiagnostics.emit("MEDIA_ENDED", { ...describePlayerDiagnosticItem(item, index), playbackExecutionId:executionId });
@@ -19188,9 +19270,16 @@ function PlayerPage() {
             }
             goToNextMedia("VIDEO_ENDED");
           }}
-          onWaiting={(event) => captureVideoEvent("waiting", event)}
-          onStalled={(event) => captureVideoEvent("stalled", event)}
+          onWaiting={(event) => {
+            captureVideoEvent("waiting", event);
+            if (isCurrent) observeWebVideoStall(event, item, executionId, "waiting");
+          }}
+          onStalled={(event) => {
+            captureVideoEvent("stalled", event);
+            if (isCurrent) observeWebVideoStall(event, item, executionId, "stalled");
+          }}
           onError={(event) => {
+            cancelWebVideoStall(event, executionId, "error");
             if (IS_PLAYER_DECODER_LIFECYCLE_BUILD && releasingVideoNodesRef.current.has(event.currentTarget)) return;
             if (!isCurrent || !isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
             operationalPlayerErrorRef.current = true;
