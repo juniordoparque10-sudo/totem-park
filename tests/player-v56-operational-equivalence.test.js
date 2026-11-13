@@ -28,6 +28,35 @@ test("heartbeat snapshots do not resubscribe the active playlist", () => {
   assert.equal(first[2], null);
 });
 
+test("Player Web keeps the active playlist listener across heartbeat and now-playing snapshots", () => {
+  const initial = getActivePlaylistListenerDependencies({
+    appBuildMode: "web",
+    clientId: "c1",
+    screen: { id: "s1", playlistId: "p1", lastSeenAt: 1, nowPlayingIndex: 1 },
+  });
+  const heartbeat = getActivePlaylistListenerDependencies({
+    appBuildMode: "web",
+    clientId: "c1",
+    screen: { id: "s1", playlistId: "p1", lastSeenAt: 2, nowPlayingIndex: 1 },
+  });
+  const nowPlaying = getActivePlaylistListenerDependencies({
+    appBuildMode: "web",
+    clientId: "c1",
+    screen: { id: "s1", playlistId: "p1", lastSeenAt: 2, nowPlayingIndex: 2 },
+  });
+  const changedPlaylist = getActivePlaylistListenerDependencies({
+    appBuildMode: "web",
+    clientId: "c1",
+    screen: { id: "s1", playlistId: "p2", lastSeenAt: 2, nowPlayingIndex: 1 },
+  });
+
+  assert.deepEqual(initial, heartbeat);
+  assert.deepEqual(initial, nowPlaying);
+  assert.equal(initial[2], null);
+  assert.notDeepEqual(initial, changedPlaylist);
+  assert.equal(changedPlaylist[1], "p2");
+});
+
 test("strict experimental playlist never substitutes the template library", () => {
   assert.deepEqual(selectFallbackTemplates([], [{ id: "clock" }], true), []);
   assert.deepEqual(selectFallbackTemplates([{ id: "media" }], [{ id: "clock" }], false), []);
