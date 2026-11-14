@@ -223,6 +223,7 @@ import {
 import { attemptInitialSecureBinding } from "./player-initial-binding";
 import MaintenanceScreen from "./player/MaintenanceScreen";
 import PlayerStartupSplash from "./player/PlayerStartupSplash";
+import { isWebPlayerFullscreenActive, requestWebPlayerFullscreen } from "./player/web-fullscreen";
 import { deleteStoredAsset, getStorageAssetVersionMetadata, uploadStorageAsset } from "./storage-service";
 import {
   STORAGE_GB,
@@ -15602,6 +15603,15 @@ function TVConnectPage({ playerOnly = false }) {
     navigate(`/player/${clientId}/${code}`);
   }
 
+  function startPlayerFromGesture() {
+    if (!screenCode.trim()) {
+      alert("Informe o código da tela.");
+      return;
+    }
+    if (!isNativeApp()) void requestWebPlayerFullscreen();
+    void handleConnect();
+  }
+
   async function handleConnect() {
     if (!screenCode.trim()) {
       alert("Informe o código da tela.");
@@ -15803,7 +15813,7 @@ function TVConnectPage({ playerOnly = false }) {
                 maxLength={8}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
-                    handleConnect();
+                    startPlayerFromGesture();
                   }
                 }}
                 onChange={(e) =>
@@ -15815,7 +15825,7 @@ function TVConnectPage({ playerOnly = false }) {
 
           <button
             className="tv-connect-button"
-            onClick={handleConnect}
+            onClick={startPlayerFromGesture}
             disabled={loading}
           >
             <span>{loading ? "Conectando..." : "Iniciar player"}</span>
@@ -15941,6 +15951,10 @@ function PlayerPage() {
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(new Date());
   const [runtimeWakeRevision, setRuntimeWakeRevision] = useState(0);
+  const [webFullscreenActive, setWebFullscreenActive] = useState(() =>
+    !isNativeApp() && isWebPlayerFullscreenActive()
+  );
+  const [fullscreenControlVisible, setFullscreenControlVisible] = useState(true);
   const [remoteOverlay, setRemoteOverlay] = useState(null);
   const [takeoverMessage, setTakeoverMessage] = useState(null);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
@@ -15992,6 +16006,7 @@ function PlayerPage() {
   const webVideoStallActionsRef = useRef({ resume:() => {}, skip:() => {} });
   const webVideoStallWatchdogRef = useRef(null);
   const webVideoEndedFallbackRef = useRef(null);
+  const fullscreenControlTimerRef = useRef(null);
   const telemetryTransitionRef = useRef("");
   const lastTelemetryHistorySyncRef = useRef(0);
   const transitionDiagnosticsRef = useRef(null);
@@ -16059,6 +16074,38 @@ function PlayerPage() {
     webVideoEndedFallbackRef.current = createWebVideoEndedFallback();
   }
   const isAndroidSmartTv = isNativeApp() && isAndroidTv === true;
+
+  function revealFullscreenControl() {
+    if (isNativeApp() || webFullscreenActive) return;
+    setFullscreenControlVisible(true);
+    clearTimeout(fullscreenControlTimerRef.current);
+    fullscreenControlTimerRef.current = setTimeout(() => setFullscreenControlVisible(false), 6000);
+  }
+
+  useEffect(() => {
+    if (isNativeApp()) return undefined;
+    const syncFullscreenState = () => {
+      const active = isWebPlayerFullscreenActive();
+      setWebFullscreenActive(active);
+      clearTimeout(fullscreenControlTimerRef.current);
+      if (active) {
+        setFullscreenControlVisible(false);
+      } else {
+        setFullscreenControlVisible(true);
+        fullscreenControlTimerRef.current = setTimeout(() => setFullscreenControlVisible(false), 6000);
+      }
+    };
+    document.addEventListener("fullscreenchange", syncFullscreenState);
+    window.addEventListener("focus", syncFullscreenState);
+    if (!isWebPlayerFullscreenActive()) {
+      fullscreenControlTimerRef.current = setTimeout(() => setFullscreenControlVisible(false), 6000);
+    }
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreenState);
+      window.removeEventListener("focus", syncFullscreenState);
+      clearTimeout(fullscreenControlTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (isNativeApp() || !webVideoStallWatchdogRef.current) return undefined;
@@ -19420,7 +19467,24 @@ function PlayerPage() {
   }
 
   return (
-    <div className={`player-screen ${playerOrientationClass} ${isAndroidSmartTv ? "android-tv-player" : ""}`}>
+    <div
+      className={`player-screen ${playerOrientationClass} ${isAndroidSmartTv ? "android-tv-player" : ""}`}
+      onPointerMove={revealFullscreenControl}
+      onPointerDown={revealFullscreenControl}
+    >
+      {!isNativeApp() && !webFullscreenActive && fullscreenControlVisible && (
+        <button
+          type="button"
+          aria-label="Ativar tela cheia"
+          onClick={() => { void requestWebPlayerFullscreen(); }}
+          style={{
+            position:"fixed", right:16, bottom:16, zIndex:10000,
+            minHeight:38, padding:"0 14px", border:"1px solid rgba(255,255,255,.32)",
+            borderRadius:999, background:"rgba(2,6,23,.68)", color:"#fff",
+            fontSize:12, fontWeight:800, cursor:"pointer", backdropFilter:"blur(8px)",
+          }}
+        >Tela cheia</button>
+      )}
       {IS_PLAYER_LAB_BUILD && <button className="player-lab-badge" onClick={() => navigate("/diagnostico-lab")}>LAB · Diagnóstico</button>}
       {IS_PLAYER_CANARY_BUILD && <button className="player-lab-badge" onClick={() => navigate("/diagnostico-canary")}>CANARY · Diagnóstico</button>}
       {IS_PLAYER_PHASE_B_BUILD && <button className="player-lab-badge" onClick={() => navigate("/diagnostico-2a2-b")}>2A.2-B · Diagnóstico</button>}
