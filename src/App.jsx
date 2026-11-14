@@ -16062,7 +16062,10 @@ function PlayerPage() {
 
   useEffect(() => {
     if (isNativeApp() || !webVideoStallWatchdogRef.current) return undefined;
-    const handleVisibilityChange = () => webVideoStallWatchdogRef.current?.handleVisibilityChange();
+    const handleVisibilityChange = () => {
+      webVideoStallWatchdogRef.current?.handleVisibilityChange();
+      webVideoEndedFallbackRef.current?.handleVisibilityChange();
+    };
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -19209,6 +19212,15 @@ function PlayerPage() {
           onEnded:() => handleVideoEnded({ currentTarget:video }, "fallback"),
         });
       };
+      const startWebVideoEndedFallback = (event) => {
+        if (isNativeApp() || !isCurrent) return;
+        const video = event.currentTarget;
+        webVideoEndedFallbackRef.current?.start({
+          video,
+          executionId,
+          onEnded:() => handleVideoEnded({ currentTarget:video }, "fallback"),
+        });
+      };
       recordSourceAssigned(source, diagnosticMedia);
       return (
         <video
@@ -19276,6 +19288,7 @@ function PlayerPage() {
           onPlaying={(event) => {
             if (IS_PLAYER_DECODER_LIFECYCLE_BUILD && releasingVideoNodesRef.current.has(event.currentTarget)) return;
             captureVideoEvent("playing", event);
+            startWebVideoEndedFallback(event);
             if (isCurrent && isAndroidSmartTv) markCurrentMediaReady(item, index);
             if (isCurrent && isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) {
               const video = event.currentTarget;

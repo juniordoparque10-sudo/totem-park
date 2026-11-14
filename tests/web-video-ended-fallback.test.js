@@ -20,18 +20,127 @@ function createClock() {
       timers.clear();
       pending.forEach((callback) => callback());
     },
+    get size() {
+      return timers.size;
+    },
   };
 }
 
-function createFixture() {
+function createFixture({ isVisible = () => true } = {}) {
   const clock = createClock();
   const advances = [];
   const fallback = createWebVideoEndedFallback({
     setTimeoutFn: clock.setTimeout,
     clearTimeoutFn: clock.clearTimeout,
+    isVisible,
   });
   return { clock, fallback, advances };
 }
+
+function createVideo({ withFrameCallback = true } = {}) {
+  let nextFrameId = 1;
+  const frameCallbacks = new Map();
+  const video = {
+    currentTime: 0,
+    duration: 10.005333,
+    ended: false,
+    paused: false,
+  };
+  if (withFrameCallback) {
+    video.requestVideoFrameCallback = (callback) => {
+      const id = nextFrameId++;
+      frameCallbacks.set(id, callback);
+      return id;
+    };
+    video.cancelVideoFrameCallback = (id) => frameCallbacks.delete(id);
+  }
+  return {
+    video,
+    flushFrame() {
+      const pending = [...frameCallbacks.values()];
+      frameCallbacks.clear();
+      pending.forEach((callback) => callback(0, { mediaTime:video.currentTime }));
+    },
+  };
+}
+
+test("monitor detecta ended sem onEnded onPause ou onTimeUpdate", () => {
+  const fixture = createFixture();
+  const { video } = createVideo();
+
+  fixture.fallback.start({ video, executionId: 40, onEnded:() => fixture.advances.push(40) });
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.clock.flush();
+  fixture.clock.flush();
+
+  assert.deepEqual(fixture.advances, [40]);
+});
+
+test("monitor detecta ended quando o ultimo callback de quadro nao chega", () => {
+  const fixture = createFixture();
+  const { video, flushFrame } = createVideo();
+
+  fixture.fallback.start({ video, executionId: 401, onEnded:() => fixture.advances.push(401) });
+  flushFrame();
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.clock.flush();
+  fixture.clock.flush();
+
+  assert.deepEqual(fixture.advances, [401]);
+});
+
+test("monitor sem requestVideoFrameCallback detecta ended", () => {
+  const fixture = createFixture();
+  const { video } = createVideo({ withFrameCallback:false });
+
+  fixture.fallback.start({ video, executionId: 402, onEnded:() => fixture.advances.push(402) });
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.clock.flush();
+  fixture.clock.flush();
+
+  assert.deepEqual(fixture.advances, [402]);
+});
+
+test("monitor suspenso por visibilidade revalida ended ao retornar", () => {
+  let visible = false;
+  const fixture = createFixture({ isVisible:() => visible });
+  const { video } = createVideo({ withFrameCallback:false });
+
+  fixture.fallback.start({ video, executionId: 403, onEnded:() => fixture.advances.push(403) });
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.clock.flush();
+  assert.deepEqual(fixture.advances, []);
+
+  visible = true;
+  fixture.fallback.handleVisibilityChange();
+  fixture.clock.flush();
+
+  assert.deepEqual(fixture.advances, [403]);
+});
+
+test("pausa intencional cancela monitor antes do termino", () => {
+  const fixture = createFixture();
+  const { video } = createVideo({ withFrameCallback:false });
+
+  fixture.fallback.start({ video, executionId: 404, onEnded:() => fixture.advances.push(404) });
+  fixture.fallback.cancel({ reason:"playback-paused" });
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.clock.flush();
+  fixture.clock.flush();
+
+  assert.deepEqual(fixture.advances, []);
+  assert.equal(fixture.clock.size, 0);
+});
 
 test("video finalizado sem onEnded efetivo avanca uma unica vez", () => {
   const fixture = createFixture();
