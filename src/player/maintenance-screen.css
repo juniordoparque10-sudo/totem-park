@@ -24,6 +24,7 @@
 .maintenance-screen__portrait-message{position:absolute;z-index:2;top:64%;left:12%;width:76%;margin:0;text-align:center;color:#f3f6ff;font-family:Inter,Arial,sans-serif;font-size:3.2cqw;font-weight:400;line-height:1.45;letter-spacing:.02cqw;text-shadow:0 .25cqw .8cqw rgba(0,0,0,.35)}
 .maintenance-screen--portrait-mode .maintenance-screen__portrait-progress{display:block;left:12%;top:75%;width:76%;height:1.1%;border-width:.16cqw;box-shadow:0 0 1.6cqw rgba(24,153,246,.2)}
 .maintenance-screen__portrait-credit{position:absolute;z-index:2;bottom:5.5%;left:5%;width:90%;margin:0;text-align:center;color:#7892c2;font-family:Inter,Arial,sans-serif;font-size:2.4cqw;font-weight:400;line-height:1.2;letter-spacing:.55cqw}
+@media (orientation:landscape){.maintenance-screen--portrait-mode .maintenance-screen__portrait{position:absolute;top:50%;left:50%;width:100vh;height:100vw;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center center}}
 @keyframes maintenance-ring-rotation{to{transform:rotate(360deg)}}
 @keyframes maintenance-progress-fill{0%{transform:scaleX(0)}84%,100%{transform:scaleX(1)}}
 @media (prefers-reduced-motion:reduce){.maintenance-screen__ring{animation-duration:12s}.maintenance-screen__progress-fill{animation-duration:7s}}

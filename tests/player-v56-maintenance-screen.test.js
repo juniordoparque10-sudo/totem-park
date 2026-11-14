@@ -51,3 +51,10 @@ test("portrait-mode reposiciona animacoes existentes sem criar keyframes paralel
   assert.equal((css.match(/@keyframes maintenance-progress-fill/g) || []).length, 1);
   assert.doesNotMatch(css, /@keyframes maintenance-portrait/);
 });
+
+test("portrait-mode usa o mesmo enquadramento rotacionado das camadas V2 em navegador horizontal", () => {
+  const css = fs.readFileSync(new URL("../src/player/maintenance-screen.css", import.meta.url), "utf8");
+
+  assert.match(css, /@media\s*\(orientation:landscape\)\s*\{[^}]*\.maintenance-screen--portrait-mode \.maintenance-screen__portrait\s*\{[^}]*position:absolute[^}]*top:50%[^}]*left:50%[^}]*width:100vh[^}]*height:100vw[^}]*transform:translate\(-50%,-50%\) rotate\(90deg\)[^}]*transform-origin:center center/s);
+  assert.doesNotMatch(css, /\.maintenance-screen--natural-mode \.maintenance-screen__portrait[^}]*rotate/);
+});
