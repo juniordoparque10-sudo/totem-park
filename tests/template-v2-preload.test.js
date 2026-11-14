@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clearTemplateV2BackgroundOnlineRetry, getTemplateV2CriticalImageState, getTemplateV2CriticalImageUrl, getTemplateV2ImageAssetUrl, getTemplateV2ReadinessFingerprint, localizeTemplateV2Assets, markTemplateV2BackgroundForOnlineRetry, prepareTemplateV2CriticalImage, preloadImageForPaint, suppressTemplateV2CriticalImage, takeTemplateV2BackgroundOnlineRetries } from "../src/templates-v2/player-preload.js";
+import { clearTemplateV2BackgroundOnlineRetry, getTemplateV2CriticalImageState, getTemplateV2CriticalImageUrl, getTemplateV2ImageAssetUrl, getTemplateV2ReadinessFingerprint, localizeTemplateV2Assets, markTemplateV2BackgroundForOnlineRetry, prepareTemplateV2CriticalImage, preloadImageForPaint, recoverTemplateImageElement, recoverTemplateV2ImageForPaint, suppressTemplateV2CriticalImage, takeTemplateV2BackgroundOnlineRetries } from "../src/templates-v2/player-preload.js";
 
 test("localiza o fundo publicado sem alterar o documento original", () => {
   const item = { published: { media: { primary: { type: "image", url: "https://cdn/fundo.jpg" } } } };
@@ -162,4 +162,49 @@ test("background válido permanece no cache e não gera novo download", async ()
   await preloadImageForPaint(url, ReadyImage);
   await preloadImageForPaint(url, ReadyImage);
   assert.equal(attempts, 1);
+});
+
+test("recuperação invalida somente a URL solicitada e deduplica eventos consecutivos", async () => {
+  const url = "https://cdn/recover-on-wake.jpg";
+  let attempts = 0;
+  class RecoveringImage {
+    set src(_value) { attempts += 1; queueMicrotask(() => this.onload()); }
+    async decode() {}
+  }
+  await preloadImageForPaint(url, RecoveringImage);
+  const first = recoverTemplateV2ImageForPaint(url, RecoveringImage);
+  const second = recoverTemplateV2ImageForPaint(url, RecoveringImage);
+  await Promise.all([first, second]);
+  assert.equal(attempts, 2);
+});
+
+test("imagem válida no wake é redecodificada sem recarregar src", async () => {
+  let assignments = 0;
+  let decodes = 0;
+  const image = {
+    complete:true,
+    naturalWidth:1920,
+    async decode() { decodes += 1; },
+    set src(_value) { assignments += 1; },
+  };
+  assert.equal(await recoverTemplateImageElement(image, "https://cdn/valid.jpg"), "valid");
+  assert.equal(decodes, 1);
+  assert.equal(assignments, 0);
+});
+
+test("imagem inválida é preparada e somente seu elemento recebe a URL original", async () => {
+  const assigned = [];
+  class ReadyImage {
+    set src(_value) { queueMicrotask(() => this.onload()); }
+    async decode() {}
+  }
+  const image = {
+    complete:true,
+    naturalWidth:0,
+    removeAttribute(name) { assigned.push(`remove:${name}`); },
+    set src(value) { assigned.push(value); },
+  };
+  const url = "https://cdn/invalid.jpg?token=private";
+  assert.equal(await recoverTemplateImageElement(image, url, ReadyImage), "reloaded");
+  assert.deepEqual(assigned, ["remove:src",url]);
 });

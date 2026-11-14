@@ -1,6 +1,7 @@
 import { getMarketPreloadImageUrls } from "./market-premium/config.js";
 
 const decodedImagePromises = new Map();
+const recoveryImagePromises = new Map();
 
 export function markTemplateV2BackgroundForOnlineRetry(retryKeys, key, online = globalThis.navigator?.onLine !== false) {
   if (!retryKeys || !key || online) return false;
@@ -127,6 +128,31 @@ export function preloadImageForPaint(url, ImageClass = globalThis.Image, options
   decodedImagePromises.set(url, entry);
   promise.catch(() => decodedImagePromises.delete(url));
   return promise;
+}
+
+export function recoverTemplateV2ImageForPaint(url, ImageClass = globalThis.Image, options = {}) {
+  if (!url || typeof ImageClass !== "function") return Promise.resolve();
+  const pending = recoveryImagePromises.get(url);
+  if (pending) return pending;
+  decodedImagePromises.delete(url);
+  const recovery = preloadImageForPaint(url, ImageClass, options)
+    .finally(() => recoveryImagePromises.delete(url));
+  recoveryImagePromises.set(url, recovery);
+  return recovery;
+}
+
+export async function recoverTemplateImageElement(image, url, ImageClass = globalThis.Image, options = {}) {
+  if (!image || !url) return "unavailable";
+  if (image.complete && Number(image.naturalWidth) > 0) {
+    try {
+      if (typeof image.decode === "function") await image.decode();
+      return "valid";
+    } catch { /* recover below */ }
+  }
+  await recoverTemplateV2ImageForPaint(url, ImageClass, options);
+  image.removeAttribute?.("src");
+  image.src = url;
+  return "reloaded";
 }
 
 export async function prepareTemplateV2CriticalImage(item, ImageClass = globalThis.Image, options = {}) {

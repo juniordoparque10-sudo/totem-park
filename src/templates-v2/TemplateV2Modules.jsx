@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Clock3, CloudSun, Sparkles } from "lucide-react";
 import QRCodeLayer from "../QRCodeLayer";
 import { shouldRenderTemplateV2InternalVideo, shouldShowTemplateMediaPlaceholder } from "./render-mode";
-import { getTemplateV2ImageAssetUrl } from "./player-preload";
+import { getTemplateV2ImageAssetUrl, recoverTemplateImageElement } from "./player-preload";
 import { confirmTemplateImageForPaint } from "./player-execution";
 import { buildTickerContentModel, getTickerDurationSeconds } from "./ticker-speed";
 import TemplateBrand from "./TemplateLogo";
@@ -37,12 +37,13 @@ export function TemplateWeather({ config = {}, data }) {
   return <span><CloudSun /> {data?.temperature != null ? `${data.temperature}° · ` : ""}{data?.condition || data?.city || config.city || "Sua cidade"}</span>;
 }
 
-export function TemplateMedia({ asset, fit = "cover", position = "center", mode = "player" }) {
+export function TemplateMedia({ asset, fit = "cover", position = "center", mode = "player", recoverOnWake = true }) {
   const visiblePlaceholder = shouldShowTemplateMediaPlaceholder(mode);
   const assetUrl = getTemplateV2ImageAssetUrl(asset);
   const visualReady = useContext(TemplateVisualReadyContext);
   const imageRef = useRef(null);
   const readinessRef = useRef("");
+  const recoveryRef = useRef("");
   const readinessKey = `${visualReady?.playbackExecutionId ?? "preview"}|${assetUrl}`;
 
   async function confirmVisualReady(image) {
@@ -69,11 +70,29 @@ export function TemplateMedia({ asset, fit = "cover", position = "center", mode 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readinessKey]);
 
+  useEffect(() => {
+    const recoveryRevision = Number(visualReady?.visualRecoveryRevision || 0);
+    if (!recoveryRevision || !recoverOnWake || !assetUrl || asset?.type === "video" || globalThis.document?.visibilityState === "hidden") return;
+    const recoveryKey = `${recoveryRevision}|${assetUrl}`;
+    if (recoveryRef.current === recoveryKey) return;
+    recoveryRef.current = recoveryKey;
+    recoverTemplateImageElement(imageRef.current, assetUrl).catch(() => {});
+  }, [asset?.type, assetUrl, recoverOnWake, visualReady?.visualRecoveryRevision]);
+
+  const recoverAfterError = () => {
+    const recoveryRevision = Number(visualReady?.visualRecoveryRevision || 0);
+    if (!recoveryRevision || !recoverOnWake || !assetUrl) return;
+    const recoveryKey = `error|${recoveryRevision}|${assetUrl}`;
+    if (recoveryRef.current === recoveryKey) return;
+    recoveryRef.current = recoveryKey;
+    recoverTemplateImageElement(imageRef.current, assetUrl).catch(() => {});
+  };
+
   if (!assetUrl) return <div className={`tpv2-media-fallback ${visiblePlaceholder ? "is-editor-placeholder" : "is-empty"}`}>{visiblePlaceholder && <><Sparkles /><span>Selecione uma imagem da biblioteca</span></>}</div>;
   if (asset.type === "video") return shouldRenderTemplateV2InternalVideo(mode)
     ? <video src={assetUrl} muted autoPlay loop playsInline style={{ objectFit:fit, objectPosition:position }} />
     : <div className="tpv2-media-fallback is-empty" />;
-  return <img ref={imageRef} src={assetUrl} alt="" style={{ objectFit:fit, objectPosition:position }} onLoad={(event) => confirmVisualReady(event.currentTarget)} />;
+  return <img ref={imageRef} src={assetUrl} alt="" style={{ objectFit:fit, objectPosition:position }} onLoad={(event) => confirmVisualReady(event.currentTarget)} onError={recoverAfterError} />;
 }
 
 export function TemplateLogo({ asset, name, showLogo = true, showName = true }) {

@@ -93,7 +93,7 @@ function HeroBusiness({ config, orientation, name, compact, tv, type, dynamicDat
       </div>}
 
       <div className="tpv2-media">
-        <TemplateMedia asset={config.media?.primary} fit={style.mediaFit || "cover"} position={style.mediaPosition || "center"} mode={mode} />
+        <TemplateMedia asset={config.media?.primary} fit={style.mediaFit || "cover"} position={style.mediaPosition || "center"} mode={mode} recoverOnWake />
         <div className="tpv2-media-shade" />
         <div className="tpv2-live-modules">
           {modules.weather?.enabled && <TemplateWeather config={modules.weather} data={dynamicData?.weather} />}
@@ -111,7 +111,7 @@ function dynamicStyle(config) {
   return {"--tpv2-primary":style.primaryColor || "#38bdf8","--tpv2-secondary":style.secondaryColor || "#fbbf24","--tpv2-bg":style.backgroundColor || "#071426","--tpv2-text":style.textColor || "#fff","--tpv2-muted":style.mutedTextColor || "#cbd5e1","--tpv2-overlay":Math.max(0,Math.min(90,Number(style.overlayOpacity ?? 52)))/100,"--tpv2-panel-opacity":`${100-Math.max(0,Math.min(100,Number(style.panelTransparency ?? 0)))}%`};
 }
 
-function DynamicBackdrop({ config, mode }) { return <div className="tpv2-dynamic-backdrop"><TemplateMedia asset={config.media?.primary} fit={config.style?.mediaFit || "cover"} position={config.style?.mediaPosition || "center"} mode={mode}/><div className="tpv2-media-shade"/></div>; }
+function DynamicBackdrop({ config, mode }) { return <div className="tpv2-dynamic-backdrop"><TemplateMedia asset={config.media?.primary} fit={config.style?.mediaFit || "cover"} position={config.style?.mediaPosition || "center"} mode={mode} recoverOnWake/><div className="tpv2-media-shade"/></div>; }
 
 function ClockPro({ config, orientation, name, dynamicData, mode }) {
   const modules = config.modules || {};
@@ -133,7 +133,7 @@ function WeatherPremium({ config, orientation, name, dynamicData, mode }) {
   return <section className={`tpv2-root tpv2-weather-premium ${orientation === "Retrato" ? "is-portrait" : "is-landscape"} ${mode === "thumbnail" ? "is-thumbnail" : ""} ${config.modules?.news?.enabled ? `has-news-ticker ticker-${config.modules.news.tickerSize || "normal"}` : ""}`} style={{...dynamicStyle(config),"--tpv2-forecast-card-alpha":forecastCardAlpha}}><DynamicBackdrop config={config} mode={mode}/>{visibility.showContent !== false && <div className="tpv2-weather-shell"><header>{(visibility.showLogo !== false || visibility.showName !== false) && <TemplateLogo asset={config.content?.logo} name={name} showLogo={visibility.showLogo !== false} showName={visibility.showName !== false}/>} {weatherConfig.showCity && <span>{cityLabel}</span>}</header>{loading ? <div className="tpv2-weather-loading"><i/><i/><i/></div> : missingCity ? <div className="tpv2-weather-unavailable">Selecione uma cidade no editor</div> : weather?.unavailable || !weather ? <div className="tpv2-weather-unavailable">Previsão temporariamente indisponível</div> : <><main>{weatherConfig.showCurrent && <><span className="tpv2-weather-icon"><WeatherVectorIcon glyph={weather.icon}/></span><strong>{weather.temperature}°C</strong><div><b>{weather.condition}</b>{weatherConfig.showFeelsLike && <small>Sensação térmica {weather.sensation}°C</small>}</div></>}</main>{weatherConfig.showForecast && <div className="tpv2-forecast-grid">{forecast.map((day) => <article key={day.date}><span>{day.day}</span><b><WeatherVectorIcon glyph={day.icon}/></b><strong>{day.max}°</strong><small>{day.min}°</small></article>)}</div>}</>}</div>}{config.modules?.news?.enabled && <TemplateNewsTicker items={dynamicData?.news} config={config.modules.news} orientation={orientation}/>}</section>;
 }
 
-export default function TemplateV2Renderer({ template, config, orientation, compact = false, tv = false, dynamicData = null, mode = "player", playbackExecutionId = null, effectiveDurationSeconds = null, onVisualEvent = null, previewPlayback = null }) {
+export default function TemplateV2Renderer({ template, config, orientation, compact = false, tv = false, dynamicData = null, mode = "player", playbackExecutionId = null, effectiveDurationSeconds = null, onVisualEvent = null, previewPlayback = null, visualRecoveryRevision = 0 }) {
   const diagnosticRootRef = useRef(null);
   const resolvedConfig = config || template?.published;
   const type = template?.identity?.templateType || template?.templateType || HERO_BUSINESS_TYPE;
@@ -173,5 +173,5 @@ export default function TemplateV2Renderer({ template, config, orientation, comp
   else if (type === KPI_INDICATORS_TYPE) content = <KpiIndicatorsRenderer config={resolvedConfig} orientation={resolvedOrientation} name={getTemplateV2Name(template)} mode={mode} playbackExecutionId={playbackExecutionId} effectiveDurationSeconds={effectiveDurationSeconds}/>;
   else if (type === QR_INTERACTION_TYPE) content = <QrInteractionRenderer config={resolvedConfig} orientation={resolvedOrientation} name={getTemplateV2Name(template)} mode={mode} playbackExecutionId={playbackExecutionId} effectiveDurationSeconds={effectiveDurationSeconds}/>;
   else content = <HeroBusiness config={resolvedConfig} orientation={resolvedOrientation} name={getTemplateV2Name(template)} compact={compact} tv={tv} type={type} dynamicData={dynamicData} mode={mode} isKpi={type === KPI_INDICATORS_TYPE} />;
-  return <TemplateV2VisualReadyProvider value={{ playbackExecutionId, onVisualEvent }}><div className="tpv2-diagnostic-root" ref={diagnosticRootRef}>{content}</div></TemplateV2VisualReadyProvider>;
+  return <TemplateV2VisualReadyProvider value={{ playbackExecutionId, onVisualEvent, visualRecoveryRevision }}><div className="tpv2-diagnostic-root" ref={diagnosticRootRef}>{content}</div></TemplateV2VisualReadyProvider>;
 }

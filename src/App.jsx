@@ -23,7 +23,7 @@ import { normalizeTemplatesV2Override, resolveTemplatesV2Entitlement } from "./t
 import { normalizeSportsV2Config } from "./templates-v2/sports-v2/config";
 import { resolveSportsDataProvider } from "./templates-v2/sports-v2/data/SportsDataProvider";
 import { withSportsV2ReadinessTimeout } from "./templates-v2/sports-v2/readiness";
-import { clearTemplateV2BackgroundOnlineRetry, getTemplateV2CriticalImageState, getTemplateV2CriticalImageUrl, getTemplateV2ReadinessFingerprint, localizeTemplateV2Assets, markTemplateV2BackgroundForOnlineRetry, prepareTemplateV2CriticalImage, preloadImageForPaint, suppressTemplateV2CriticalImage, takeTemplateV2BackgroundOnlineRetries } from "./templates-v2/player-preload";
+import { clearTemplateV2BackgroundOnlineRetry, getTemplateV2CriticalImageState, getTemplateV2CriticalImageUrl, getTemplateV2ReadinessFingerprint, localizeTemplateV2Assets, markTemplateV2BackgroundForOnlineRetry, prepareTemplateV2CriticalImage, preloadImageForPaint, recoverTemplateV2ImageForPaint, suppressTemplateV2CriticalImage, takeTemplateV2BackgroundOnlineRetries } from "./templates-v2/player-preload";
 import { collectTemplateAssetUrls, createOfflineSafeTemplate, prepareTemplateAssets, refreshTemplateAssets, releaseRetiredTemplateAssetUrls, selectTemplateAssetRenderSource, shouldUsePersistentTemplateAssetCache } from "./templates-v2/offline-asset-cache";
 import { buildSportsDataCacheContext, buildTemplateDataCacheKey, createNewsDataFingerprintConfig, createWeatherDataFingerprintConfig, hasUsableSportsPayload, mergeSportsLastKnown, readNewsEditorialDynamicCache, readSportsTemplateDataCache, readTemplateDataCache, refreshTemplateDataIfNeeded, writeNewsEditorialDynamicCache, writeSportsTemplateDataCache, writeTemplateDataCache } from "./templates-v2/offline-data-cache";
 import { shouldRevealTemplateImmediately } from "./templates-v2/offline-readiness";
@@ -14223,7 +14223,7 @@ function releaseRetiredTemplateAssetUrlsAfterPaint(localUrls) {
   });
 }
 
-function TemplateVisualPreview({ template, compact = false, tv = false, playbackExecutionId = null, onVisualEvent = null, offlineContext = null }) {
+function TemplateVisualPreview({ template, compact = false, tv = false, playbackExecutionId = null, onVisualEvent = null, offlineContext = null, visualRecoveryRevision = 0 }) {
   const templateId = template.id || template.templateId || template.identity?.templateId || "";
   const nativeAssetCache = { isNativePlatform:isNativeApp };
   const preserveRemoteOnMiss = !shouldUsePersistentTemplateAssetCache(nativeAssetCache);
@@ -14261,7 +14261,7 @@ function TemplateVisualPreview({ template, compact = false, tv = false, playback
   }, [assetKey, templateId]);
   const renderTemplate = selectTemplateAssetRenderSource(template, offlineTemplate, nativeAssetCache);
   if (isTemplateV2(template)) {
-    return <TemplateV2LivePreview template={renderTemplate} sourceTemplate={template} compact={compact} tv={tv} playbackExecutionId={playbackExecutionId} onVisualEvent={onVisualEvent} offlineContext={offlineContext} />;
+    return <TemplateV2LivePreview template={renderTemplate} sourceTemplate={template} compact={compact} tv={tv} playbackExecutionId={playbackExecutionId} onVisualEvent={onVisualEvent} offlineContext={offlineContext} visualRecoveryRevision={visualRecoveryRevision} />;
   }
 
   return <LegacyTemplateVisualPreview template={renderTemplate} sourceTemplate={template} compact={compact} tv={tv} offlineContext={offlineContext} />;
@@ -14302,7 +14302,7 @@ function logTemplateOffline(event, payload = {}) {
   if (import.meta.env.DEV) console.debug(`[${event}]`, payload);
 }
 
-function TemplateV2LivePreview({ template, sourceTemplate = template, compact = false, tv = false, playbackExecutionId = null, onVisualEvent = null, offlineContext = null }) {
+function TemplateV2LivePreview({ template, sourceTemplate = template, compact = false, tv = false, playbackExecutionId = null, onVisualEvent = null, offlineContext = null, visualRecoveryRevision = 0 }) {
   const templateId = template.id || template.templateId || template.identity?.templateId || "";
   const scope = { clientId:offlineContext?.clientId || "", screenId:offlineContext?.screenId || "", templateId };
   const originalConfig = sourceTemplate.published;
@@ -14426,7 +14426,7 @@ function TemplateV2LivePreview({ template, sourceTemplate = template, compact = 
 
   const reportVisualEvent = (event, details = {}) => onVisualEvent?.(event, details);
 
-  return <TemplateV2Renderer template={template} config={config} orientation={config?.display?.defaultOrientation || template.orientation || "Paisagem"} compact={compact} tv={tv} dynamicData={dynamicData} playbackExecutionId={playbackExecutionId} effectiveDurationSeconds={Number(template.duration || config?.display?.duration || 15)} onVisualEvent={reportVisualEvent} />;
+  return <TemplateV2Renderer template={template} config={config} orientation={config?.display?.defaultOrientation || template.orientation || "Paisagem"} compact={compact} tv={tv} dynamicData={dynamicData} playbackExecutionId={playbackExecutionId} effectiveDurationSeconds={Number(template.duration || config?.display?.duration || 15)} onVisualEvent={reportVisualEvent} visualRecoveryRevision={visualRecoveryRevision} />;
 }
 
 function LegacyTemplateVisualPreview({ template, sourceTemplate = template, compact = false, tv = false, offlineContext = null }) {
@@ -16773,6 +16773,33 @@ function PlayerPage() {
     window.addEventListener("online", retryBackgrounds);
     return () => window.removeEventListener("online", retryBackgrounds);
   }, []);
+
+  useEffect(() => {
+    if (isNativeApp() || !runtimeWakeRevision || document.visibilityState !== "visible" || !playerItems.length) return undefined;
+    const safeIndex = mediaIndex >= playerItems.length ? 0 : mediaIndex;
+    const item = playerItems[safeIndex];
+    if (item?.playerItemType !== "template") return undefined;
+    const executionId = currentPlaybackExecutionId;
+    const itemKey = getPlayerItemKey(item, safeIndex);
+    const suppressionKey = getTemplateBackgroundSuppressionKey(itemKey, executionId);
+    if (!suppressedTemplateBackgroundKeys.has(suppressionKey)) return undefined;
+    const url = getTemplateV2CriticalImageUrl(item);
+    if (!url) return undefined;
+    let active = true;
+    recoverTemplateV2ImageForPaint(url, globalThis.Image, { timeoutMs:5000 })
+      .then(() => {
+        if (!active || !isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
+        clearTemplateV2BackgroundOnlineRetry(retryableTemplateBackgroundKeysRef.current, suppressionKey);
+        setSuppressedTemplateBackgroundKeys((previous) => {
+          if (!previous.has(suppressionKey)) return previous;
+          const next = new Set(previous);
+          next.delete(suppressionKey);
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [runtimeWakeRevision, activeItemsKey, mediaIndex, currentPlaybackExecutionId, suppressedTemplateBackgroundKeys]);
 
   useEffect(() => {
     const safeIndex = mediaIndex >= playerItems.length ? 0 : mediaIndex;
@@ -19140,7 +19167,7 @@ function PlayerPage() {
           activityTelemetryRef.current.startPlayback({ id:item.templateId || item.id || "", type:"template" });
         }
       } : null;
-      return <TemplateVisualPreview template={renderItem} tv playbackExecutionId={executionId} onVisualEvent={onVisualEvent} offlineContext={{ clientId, screenId:screen?.id || "" }} />;
+      return <TemplateVisualPreview template={renderItem} tv playbackExecutionId={executionId} onVisualEvent={onVisualEvent} offlineContext={{ clientId, screenId:screen?.id || "" }} visualRecoveryRevision={isNativeApp() ? 0 : runtimeWakeRevision} />;
     }
 
     if (item.type === "Vídeo") {
