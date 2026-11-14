@@ -174,6 +174,7 @@ import { readCachedPlayerDocument } from "./player-local-first";
 import { resolveClientDirectConfirmation, resolveClientSnapshot } from "./player-bootstrap-client";
 import { getPlaybackRemainingAfterWake, subscribePlayerRuntimeWake } from "./player-runtime-recovery";
 import { createWebVideoStallWatchdog } from "./web-video-stall-watchdog";
+import { createWebVideoEndedFallback } from "./web-video-ended-fallback";
 import { createDecoderTransitionDiagnostics, describePlayerDiagnosticItem, installPlayerGlobalErrorDiagnostics, playerRuntimeDiagnostics } from "./player-runtime-diagnostics";
 import { buildPlayerVisibleLayers } from "./player-visible-layers";
 import { captureVideoTransitionFrame, shouldPrimeVideoTransitionFrame } from "./video-transition-frame";
@@ -15990,6 +15991,7 @@ function PlayerPage() {
   const trafficVideoOccurrencesRef = useRef(new WeakMap());
   const webVideoStallActionsRef = useRef({ resume:() => {}, skip:() => {} });
   const webVideoStallWatchdogRef = useRef(null);
+  const webVideoEndedFallbackRef = useRef(null);
   const telemetryTransitionRef = useRef("");
   const lastTelemetryHistorySyncRef = useRef(0);
   const transitionDiagnosticsRef = useRef(null);
@@ -16053,6 +16055,9 @@ function PlayerPage() {
       },
     });
   }
+  if (!isNativeApp() && !webVideoEndedFallbackRef.current) {
+    webVideoEndedFallbackRef.current = createWebVideoEndedFallback();
+  }
   const isAndroidSmartTv = isNativeApp() && isAndroidTv === true;
 
   useEffect(() => {
@@ -16062,13 +16067,20 @@ function PlayerPage() {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       webVideoStallWatchdogRef.current?.dispose();
+      webVideoEndedFallbackRef.current?.dispose();
     };
   }, []);
 
   useEffect(() => {
     if (isNativeApp()) return;
     webVideoStallWatchdogRef.current?.cancel({ reason: "media-change" });
+    webVideoEndedFallbackRef.current?.cancel({ reason: "media-change" });
   }, [currentPlaybackExecutionId]);
+
+  useEffect(() => {
+    if (isNativeApp() || !pauseMode) return;
+    webVideoEndedFallbackRef.current?.cancel({ reason: "playback-paused" });
+  }, [pauseMode]);
 
   useEffect(() => {
     if (!(IS_OPERATIONAL_TELEMETRY_BUILD || IS_TEMPLATES_V2_DIAGNOSTIC_BUILD || !isNativeApp()) || !clientId || !codigo) return undefined;
@@ -19150,6 +19162,53 @@ function PlayerPage() {
         recordVideoEvent(type, video, { ...jumpContext, expectedTransition: !isCurrent || transitionInProgressRef.current });
         telemetryRef.current.record(type, { ...telemetryMedia, currentTime: video?.currentTime, duration: video?.duration, readyState: video?.readyState, networkState: video?.networkState, paused: video?.paused, ended: video?.ended, errorCode: video?.error?.code || null, ...extra });
       };
+      const handleVideoEnded = (event, origin = "event") => {
+        const video = event.currentTarget;
+        cancelWebVideoStall(event, executionId, "ended");
+        if (!isCurrent || pauseMode || !isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
+        if (!isNativeApp() && origin !== "fallback" && !webVideoEndedFallbackRef.current?.claim({ video, executionId })) return;
+        const fallbackDetails = origin === "fallback" ? { origin } : {};
+        captureVideoEvent("ended", event, fallbackDetails);
+        runtimeDiagnostics.emit("MEDIA_ENDED", { ...describePlayerDiagnosticItem(item, index), playbackExecutionId:executionId, ...fallbackDetails });
+        const occurrenceId = video.ended
+          ? trafficVideoOccurrencesRef.current.get(video) || null
+          : null;
+        if (occurrenceId) trafficVideoOccurrencesRef.current.delete(video);
+        const trafficSource = getEffectiveTrafficSource(item);
+        if (trafficSource === "LOCAL") {
+          trafficTelemetryRef.current.recordLocalPlaybackComplete({
+            playbackExecutionId:executionId,
+            itemId:getTrafficMediaIdentity(item),
+            source:trafficSource,
+            bytes:getMeasuredLocalMediaBytes(item),
+            occurrenceId,
+          });
+        } else if (occurrenceId) {
+          closeTrafficPlayback(item, executionId, occurrenceId);
+        }
+        telemetryRef.current.record("PLAYBACK_END", telemetryMedia);
+        activityTelemetryRef.current.finishPlayback("ENDED");
+        recordPlayback("PLAYBACK_END", source, diagnosticMedia);
+        if (isSingleVideoPlaylist(playerItems)) {
+          telemetryTransitionRef.current = telemetryRef.current.startTransition({
+            fromMediaId: telemetryMedia.mediaId,
+            toMediaId: telemetryMedia.mediaId,
+            reason: "LOOP_SINGLE_ITEM",
+          });
+          restartSingleVideo(video);
+          return;
+        }
+        goToNextMedia(origin === "fallback" ? "VIDEO_ENDED_FALLBACK" : "VIDEO_ENDED");
+      };
+      const observeWebVideoEndedFallback = (event) => {
+        if (isNativeApp() || !isCurrent) return;
+        const video = event.currentTarget;
+        webVideoEndedFallbackRef.current?.observe({
+          video,
+          executionId,
+          onEnded:() => handleVideoEnded({ currentTarget:video }, "fallback"),
+        });
+      };
       recordSourceAssigned(source, diagnosticMedia);
       return (
         <video
@@ -19201,6 +19260,7 @@ function PlayerPage() {
             const video = event.currentTarget;
             recordVideoEvent("timeupdate", video, { ...jumpContext, expectedTransition: !isCurrent || transitionInProgressRef.current });
             observeWebVideoProgress(event, executionId);
+            observeWebVideoEndedFallback(event);
             if (
               isCurrent &&
               isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current) &&
@@ -19232,44 +19292,13 @@ function PlayerPage() {
             captureVideoEvent("play", event);
             if (pauseMode) event.currentTarget.pause();
           }}
-          onPause={(event) => captureVideoEvent("pause", event)}
+          onPause={(event) => {
+            captureVideoEvent("pause", event);
+            observeWebVideoEndedFallback(event);
+          }}
           onAbort={(event) => captureVideoEvent("abort", event)}
           onEmptied={(event) => captureVideoEvent("emptied", event)}
-          onEnded={(event) => {
-            cancelWebVideoStall(event, executionId, "ended");
-            if (!isCurrent || pauseMode || !isCurrentPlaybackExecution(executionId,currentPlaybackExecutionIdRef.current)) return;
-            captureVideoEvent("ended", event);
-            runtimeDiagnostics.emit("MEDIA_ENDED", { ...describePlayerDiagnosticItem(item, index), playbackExecutionId:executionId });
-            const occurrenceId = event.currentTarget.ended
-              ? trafficVideoOccurrencesRef.current.get(event.currentTarget) || null
-              : null;
-            if (occurrenceId) trafficVideoOccurrencesRef.current.delete(event.currentTarget);
-            const trafficSource = getEffectiveTrafficSource(item);
-            if (trafficSource === "LOCAL") {
-              trafficTelemetryRef.current.recordLocalPlaybackComplete({
-                playbackExecutionId:executionId,
-                itemId:getTrafficMediaIdentity(item),
-                source:trafficSource,
-                bytes:getMeasuredLocalMediaBytes(item),
-                occurrenceId,
-              });
-            } else if (occurrenceId) {
-              closeTrafficPlayback(item, executionId, occurrenceId);
-            }
-            telemetryRef.current.record("PLAYBACK_END", telemetryMedia);
-            activityTelemetryRef.current.finishPlayback("ENDED");
-            recordPlayback("PLAYBACK_END", source, diagnosticMedia);
-            if (isSingleVideoPlaylist(playerItems)) {
-              telemetryTransitionRef.current = telemetryRef.current.startTransition({
-                fromMediaId: telemetryMedia.mediaId,
-                toMediaId: telemetryMedia.mediaId,
-                reason: "LOOP_SINGLE_ITEM",
-              });
-              restartSingleVideo(event.currentTarget);
-              return;
-            }
-            goToNextMedia("VIDEO_ENDED");
-          }}
+          onEnded={(event) => handleVideoEnded(event)}
           onWaiting={(event) => {
             captureVideoEvent("waiting", event);
             if (isCurrent) observeWebVideoStall(event, item, executionId, "waiting");
