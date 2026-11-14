@@ -66,6 +66,7 @@ test("Player restores cached playlist, reconciles wake and cancels superseded ca
   const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   const cache = fs.readFileSync(new URL("../src/offline-player-cache.js", import.meta.url), "utf8");
   assert.match(app, /subscribePlayerRuntimeWake\([\s\S]*?setRuntimeWakeRevision/);
+  assert.match(app, /subscribePlayerRuntimeWake\(\(\) => \{\s*webVideoEndedFallbackRef\.current\?\.handleVisibilityChange\(\);\s*setNow\(new Date\(\)\);\s*setRuntimeWakeRevision/);
   assert.match(app, /readCachedPlayerDocument\([\s\S]*?expectedId:\s*activePlaylistId/);
   assert.match(app, /selectFallbackTemplates\(activePlaylistItems, screenTemplates, IS_STRICT_PLAYLIST_EXPERIMENT\)/);
   assert.match(app, /getPlaybackRemainingAfterWake\(/);

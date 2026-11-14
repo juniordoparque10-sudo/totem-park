@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createWebVideoEndedFallback } from "../src/web-video-ended-fallback.js";
+import { subscribePlayerRuntimeWake } from "../src/player-runtime-recovery.js";
 
 function createClock() {
   let nextId = 1;
@@ -63,6 +64,100 @@ function createVideo({ withFrameCallback = true } = {}) {
     },
   };
 }
+
+function createRuntimeWakeFixture() {
+  let visible = true;
+  const fixture = createFixture({ isVisible:() => visible });
+  const windowListeners = new Map();
+  const documentListeners = new Map();
+  const windowObject = {
+    addEventListener:(name, handler) => windowListeners.set(name, handler),
+    removeEventListener:(name) => windowListeners.delete(name),
+  };
+  const documentObject = {
+    get visibilityState() {
+      return visible ? "visible" : "hidden";
+    },
+    addEventListener:(name, handler) => documentListeners.set(name, handler),
+    removeEventListener:(name) => documentListeners.delete(name),
+  };
+  const stop = subscribePlayerRuntimeWake(() => fixture.fallback.handleVisibilityChange(), windowObject, documentObject);
+  return {
+    ...fixture,
+    setVisible(value) {
+      visible = value;
+    },
+    wake(name) {
+      const listener = windowListeners.get(name) || documentListeners.get(name);
+      assert.equal(typeof listener, "function");
+      listener();
+    },
+    stop,
+  };
+}
+
+test("focus revalida video terminado oculto sem novo visibilitychange", () => {
+  const fixture = createRuntimeWakeFixture();
+  const { video } = createVideo({ withFrameCallback:false });
+  fixture.fallback.start({ video, executionId:405, onEnded:() => fixture.advances.push(405) });
+  fixture.setVisible(false);
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.setVisible(true);
+  fixture.wake("focus");
+  fixture.clock.flush();
+  assert.deepEqual(fixture.advances, [405]);
+  fixture.stop();
+});
+
+test("pageshow revalida video terminado sem eventos de midia", () => {
+  const fixture = createRuntimeWakeFixture();
+  const { video } = createVideo({ withFrameCallback:false });
+  fixture.fallback.start({ video, executionId:406, onEnded:() => fixture.advances.push(406) });
+  fixture.setVisible(false);
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.setVisible(true);
+  fixture.wake("pageshow");
+  fixture.clock.flush();
+  assert.deepEqual(fixture.advances, [406]);
+  fixture.stop();
+});
+
+test("focus seguido de pageshow preserva uma confirmacao e um avanco", () => {
+  const fixture = createRuntimeWakeFixture();
+  const { video } = createVideo({ withFrameCallback:false });
+  fixture.fallback.start({ video, executionId:407, onEnded:() => fixture.advances.push(407) });
+  fixture.setVisible(false);
+  video.currentTime = video.duration;
+  video.ended = true;
+  video.paused = true;
+  fixture.setVisible(true);
+  fixture.wake("focus");
+  fixture.wake("pageshow");
+  fixture.wake("resume");
+  fixture.wake("online");
+  fixture.clock.flush();
+  fixture.wake("focus");
+  fixture.clock.flush();
+  assert.deepEqual(fixture.advances, [407]);
+  fixture.stop();
+});
+
+test("retomada nao avanca video que ainda esta reproduzindo", () => {
+  const fixture = createRuntimeWakeFixture();
+  const { video } = createVideo({ withFrameCallback:false });
+  fixture.fallback.start({ video, executionId:408, onEnded:() => fixture.advances.push(408) });
+  fixture.setVisible(false);
+  video.currentTime = 5;
+  fixture.setVisible(true);
+  fixture.wake("focus");
+  fixture.clock.flush();
+  assert.deepEqual(fixture.advances, []);
+  fixture.stop();
+});
 
 test("monitor detecta ended sem onEnded onPause ou onTimeUpdate", () => {
   const fixture = createFixture();

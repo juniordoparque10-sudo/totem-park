@@ -113,7 +113,7 @@ export function createWebVideoEndedFallback({
   }
 
   function handleVisibilityChange() {
-    if (!active || !isVisible()) return;
+    if (!active || !isVisible() || active.phase === "confirming") return;
     inspect(active);
   }
 

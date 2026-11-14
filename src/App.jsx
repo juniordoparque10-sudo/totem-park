@@ -16183,6 +16183,7 @@ function PlayerPage() {
   }, []);
 
   useEffect(() => subscribePlayerRuntimeWake(() => {
+    webVideoEndedFallbackRef.current?.handleVisibilityChange();
     setNow(new Date());
     setRuntimeWakeRevision((revision) => revision + 1);
   }), []);
