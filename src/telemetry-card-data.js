@@ -137,8 +137,21 @@ export function getPlaybackPresentation(screen = {}) {
 
   const rawType = String(
     basic
-      ? (basicValid ? screen.telemetry?.playback?.activeType : "")
+      ? (
+          basicValid
+            ? (
+                screen.nowPlayingType ||
+                (
+                  String(screen.telemetry?.playback?.activeType || "")
+                    .toUpperCase().includes("TEMPLATE")
+                    ? screen.telemetry.playback.activeType
+                    : ""
+                )
+              )
+            : ""
+        )
       : (
+          screen.nowPlayingType ||
           screen.currentItemType ||
           screen.telemetry?.current?.currentItemType ||
           ""
@@ -174,6 +187,26 @@ export function getPlaybackPresentation(screen = {}) {
     originClassName: source.className,
 
     originHistorical: historical,
+  };
+}
+
+export function getPlaybackBadge(screen = {}) {
+  const playback = getPlaybackPresentation(screen);
+
+  // Content classification takes precedence only in the UI.
+  // Measured origin remains independent.
+  if (playback.contentType === "Template") {
+    return {
+      key: "template",
+      label: "Template",
+      className: "template",
+    };
+  }
+
+  return {
+    key: playback.originKey,
+    label: playback.originLabel,
+    className: playback.originClassName,
   };
 }
 

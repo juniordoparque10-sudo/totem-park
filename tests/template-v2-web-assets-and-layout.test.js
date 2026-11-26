@@ -96,7 +96,7 @@ test("origin badge keeps one non-wrapping visual contract without moving its tab
   for (const rule of originGeometryOverrides) {
     assert.doesNotMatch(rule, /(?:gap|padding|width|height|flex|font-size|line-height|text-align|white-space)\s*:/);
   }
-  assert.match(telemetryDashboard, /<span className="telemetry-origin-cell"><b className=\{`origin-badge \$\{playback\.originClassName\}`\}>Origem efetiva: \{playback\.originLabel\}<\/b><small>/);
+  assert.match(telemetryDashboard, /<span className="telemetry-origin-cell"><b className=\{`origin-badge \$\{badge\.className\}`\}>\{badge\.label\}<\/b><small>/);
   assert.match(appCss, /grid-template-columns:minmax\(72px,\.62fr\) minmax\(0,1fr\) minmax\(0,1fr\) minmax\(0,1\.12fr\) minmax\(70px,\.72fr\)/);
 });
 
