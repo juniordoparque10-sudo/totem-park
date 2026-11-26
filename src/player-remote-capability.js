@@ -1,16 +1,19 @@
-import { isSupportedAndroidPlayerApp } from "./templates-v2/player-capability.js";
 
 export function getPlaylistNavigationCapability(screen = {}) {
   const capability = screen.capabilities;
-  const supportedAndroid = capability?.platform === "ANDROID"
-    && isSupportedAndroidPlayerApp(capability?.packageName, capability?.versionCode)
-    && capability?.templatesV2 === true
-    && capability?.templatesV2DynamicPhase1 === true;
-  const supported = capability?.playlistItemNavigation === true
-    && (capability.platform === "WEB" || supportedAndroid)
-    && Boolean(screen.connectedDeviceId)
-    && capability.deviceId === screen.connectedDeviceId;
-  return { supported, reason:supported ? "" : "Requer atualização do Player" };
+
+  const supported =
+    capability?.playlistItemNavigation === true &&
+    ["ANDROID", "WEB"].includes(capability.platform) &&
+    Boolean(screen.connectedDeviceId) &&
+    capability.deviceId === screen.connectedDeviceId;
+
+  return {
+    supported,
+    reason: supported
+      ? ""
+      : "Capacidade de navega\u00e7\u00e3o n\u00e3o confirmada",
+  };
 }
 
 export function getPlaylistNavigationCommand(direction, screen = {}) {

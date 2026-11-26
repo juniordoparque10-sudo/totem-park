@@ -1,3 +1,4 @@
+import { isBasicTelemetry, basicHeartbeatMs } from "./portal-basic-telemetry.js";
 export const SCREEN_HEARTBEAT_INTERVAL_MS = 15_000;
 export const SCREEN_ONLINE_THRESHOLD_MS = 45_000;
 export const SCREEN_ATTENTION_THRESHOLD_MS = 90_000;
@@ -28,6 +29,11 @@ export function getPortalLastSignalMs(screen = {}) {
     timestampMs(screen?.lastMediaUpdateAt)
   );
   const telemetry = screen?.telemetry;
+
+  if (isBasicTelemetry(telemetry)) {
+    return Math.max(playerSignal, basicHeartbeatMs(screen));
+  }
+
   const session = telemetry?.session;
   const operationalHeartbeat = timestampMs(session?.lastHeartbeatAt);
   const trustedV5 = Number(telemetry?.schemaVersion) >= 3

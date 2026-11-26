@@ -1,5 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { collection, doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
+import { getPortalLastSignalMs } from "./portal-status.js";
+import { reportedAppVersion } from "./telemetry-card-data.js";
+import { createPortalSubscriptionPool } from "./portal-subscription-pool.js";
+import { subscribeWhileVisible } from './portal-visible-snapshot.js';
+import { useEffect, useMemo, useRef, useState } from "react";
+import { collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import { bindingForScreen, linkedAtForScreen, measured, screenStatus, telemetryStatus, timestampMs } from "./telemetry-v1";
 
@@ -27,6 +31,16 @@ function Field({ label, children }) { return <p><b>{label}</b>{children ?? "—"
 export default function TelemetryDashboardV1({ focusScreen }) {
   const [clients, setClients] = useState([]);
   const [screens, setScreens] = useState([]);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const interval = setInterval(
+      () => setNow(Date.now()),
+      5000
+    );
+
+    return () => clearInterval(interval);
+  }, []);
   const [bindings, setBindings] = useState([]);
   const [config, setConfig] = useState(emptyConfig);
   const [configDraft, setConfigDraft] = useState("");
@@ -36,32 +50,136 @@ export default function TelemetryDashboardV1({ focusScreen }) {
   const [configError, setConfigError] = useState("");
   const [period, setPeriod] = useState("today");
   const [clientId, setClientId] = useState("all");
+  const monitoringPoolRef = useRef(null);
+  const monitoringClientsRef = useRef([]);
+  const monitoringClientRef = useRef(clientId);
+
+  useEffect(() => {
+    monitoringClientRef.current = clientId;
+
+    const targets = monitoringClientsRef.current
+      .filter((client) =>
+        clientId === "all" || client.id === clientId
+      )
+      .map((client) => client.id);
+
+    const allowedIds = new Set(targets);
+
+    setScreens((current) =>
+      current.filter((row) =>
+        allowedIds.has(row.clientId)
+      )
+    );
+
+    monitoringPoolRef.current?.reconcile(targets);
+  }, [clientId]);
   const [screenId, setScreenId] = useState("all");
   const [status, setStatus] = useState("all");
   const [version, setVersion] = useState("all");
   const [selectedKey, setSelectedKey] = useState(() => focusScreen ? `${focusScreen.clientId}/${focusScreen.id}` : null);
 
   useEffect(() => {
-    const screenUnsubs = [];
-    const stop = onSnapshot(collection(db, "clients"), (snapshot) => {
-      screenUnsubs.splice(0).forEach((unsubscribe) => unsubscribe());
-      const next = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))
-        .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "pt-BR"));
-      setClients(next);
-      setScreens([]);
-      next.forEach((client) => screenUnsubs.push(onSnapshot(collection(db, "clients", client.id, "screens"), (rows) => {
-        const data = rows.docs.map((item) => ({ ...item.data(), id: item.id, clientId: client.id, clientName: client.name }));
-        setScreens((current) => [...current.filter((row) => row.clientId !== client.id), ...data]);
+    const clientsById = new Map();
+
+    const pool = createPortalSubscriptionPool({
+      subscribe(key, isCurrent) {
+        return subscribeWhileVisible(
+          collection(db, "clients", key, "screens"),
+          (snapshot) => {
+            if (!isCurrent()) return;
+
+            const client = clientsById.get(key);
+
+            if (!client) return;
+
+            const rows = snapshot.docs.map((item) => ({
+              ...item.data(),
+              id: item.id,
+              clientId: key,
+              clientName: client.name,
+            }));
+
+            setScreens((current) => [
+              ...current.filter((row) => row.clientId !== key),
+              ...rows,
+            ]);
+
+            setLoading(false);
+          },
+          (reason) => {
+            if (!isCurrent()) return;
+            setError(reason.message);
+            setLoading(false);
+          }
+        );
+      },
+      onError(reason) {
+        setError(reason.message);
         setLoading(false);
-      }, (reason) => { setError(reason.message); setLoading(false); })));
-      if (!next.length) setLoading(false);
-    }, (reason) => { setError(reason.message); setLoading(false); });
-    return () => { stop(); screenUnsubs.forEach((unsubscribe) => unsubscribe()); };
+      },
+    });
+
+    monitoringPoolRef.current = pool;
+
+    const stop = subscribeWhileVisible(
+      collection(db, "clients"),
+      (snapshot) => {
+        const nextClients = snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "pt-BR"));
+
+        clientsById.clear();
+
+        nextClients.forEach((client) =>
+          clientsById.set(client.id, client)
+        );
+
+        setClients(nextClients);
+
+        setScreens((current) =>
+          current
+            .filter((row) => clientsById.has(row.clientId))
+            .map((row) => ({
+              ...row,
+              clientName: clientsById.get(row.clientId).name,
+            }))
+        );
+
+        setError("");
+
+        monitoringClientsRef.current = nextClients;
+
+        pool.reconcile(
+          nextClients
+            .filter((client) =>
+              monitoringClientRef.current === "all" ||
+              client.id === monitoringClientRef.current
+            )
+            .map((client) => client.id)
+        );
+
+        if (
+          !nextClients.some((client) =>
+            monitoringClientRef.current === "all" ||
+            client.id === monitoringClientRef.current
+          )
+        ) setLoading(false);
+      },
+      (reason) => {
+        setError(reason.message);
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      stop();
+      monitoringPoolRef.current = null;
+      monitoringClientsRef.current = [];
+      pool.dispose();
+    };
   }, []);
-  useEffect(() => onSnapshot(collection(db, "playerDeviceBindings"), (snapshot) => {
+  useEffect(() => subscribeWhileVisible(collection(db, "playerDeviceBindings"), (snapshot) => {
     setBindings(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
   }, () => setBindings([])), []);
-  useEffect(() => onSnapshot(doc(db, "settings", "telemetry2a2c"), (snapshot) => {
+  useEffect(() => subscribeWhileVisible(doc(db, "settings", "telemetry2a2c"), (snapshot) => {
     const next = snapshot.exists() ? { ...emptyConfig, ...snapshot.data() } : emptyConfig;
     setConfig(next);
     setConfigDraft((next.screenIds || []).join("\n"));
@@ -82,23 +200,23 @@ export default function TelemetryDashboardV1({ focusScreen }) {
     finally { setConfigSaving(false); }
   }
 
-  const versions = useMemo(() => [...new Set(screens.map((item) => item.telemetry?.session?.appVersion).filter(Boolean))].sort(), [screens]);
+  const versions = useMemo(() => [...new Set(screens.map((item) => reportedAppVersion(item)).filter(Boolean))].sort(), [screens]);
   const filtered = screens.filter((item) => (clientId === "all" || item.clientId === clientId)
     && (screenId === "all" || item.id === screenId)
-    && (status === "all" || screenStatus(item) === status)
-    && (version === "all" || item.telemetry?.session?.appVersion === version))
+    && (status === "all" || screenStatus(item, now) === status)
+    && (version === "all" || reportedAppVersion(item) === version))
     .sort((a, b) => String(a.clientName || "").localeCompare(String(b.clientName || ""), "pt-BR")
       || String(a.name || "").localeCompare(String(b.name || ""), "pt-BR"));
   const selected = screens.find((item) => `${item.clientId}/${item.id}` === selectedKey);
   const inPeriod = filtered.filter((item) => item.telemetry && timestampMs(item.telemetryUpdatedAt) >= periodStart(period));
   const count = (predicate) => filtered.filter(predicate).length;
-  const online = count((item) => screenStatus(item) === "ONLINE");
-  const attention = count((item) => screenStatus(item) === "ATENÇÃO");
+  const online = count((item) => screenStatus(item, now) === "ONLINE");
+  const attention = count((item) => screenStatus(item, now) === "ATENÇÃO");
   const offline = filtered.length - online - attention;
-  const activeTelemetry = count((item) => telemetryStatus(item, config) === "ATIVA");
-  const awaitingSignal = count((item) => telemetryStatus(item, config) === "AGUARDANDO PRIMEIRO SINAL");
-  const versionCounts = [...new Map(filtered.map((item) => item.telemetry?.session?.appVersion).filter(Boolean)
-    .map((appVersion) => [appVersion, filtered.filter((item) => item.telemetry?.session?.appVersion === appVersion).length])).entries()];
+  const activeTelemetry = count((item) => telemetryStatus(item, config, now) === "ATIVA");
+  const awaitingSignal = count((item) => telemetryStatus(item, config, now) === "AGUARDANDO PRIMEIRO SINAL");
+  const versionCounts = [...new Map(filtered.map((item) => reportedAppVersion(item)).filter(Boolean)
+    .map((appVersion) => [appVersion, filtered.filter((item) => reportedAppVersion(item) === appVersion).length])).entries()];
 
   if (loading) return <section className="telemetry-page"><div className="telemetry-state">Carregando telemetria…</div></section>;
   if (error) return <section className="telemetry-page"><div className="telemetry-state error">ERRO DE LEITURA: {error}</div></section>;
@@ -131,12 +249,12 @@ export default function TelemetryDashboardV1({ focusScreen }) {
       <section className="telemetry-chart"><h2>Transferências</h2><p className="telemetry-chart-empty">Não instrumentado</p></section>
     </div>
     {!inPeriod.length && <div className="telemetry-state"><strong>SEM DADOS NO PERÍODO</strong><span>As telas continuam listadas. Dados ausentes não são exibidos como zero.</span></div>}
-    <div className="telemetry-table telemetry-v1-table"><div className="head"><span>Tela</span><span>Status da tela</span><span>Telemetria</span><span>Origem</span><span>Tempo ativo</span><span>Último sinal</span><span>Vinculada desde</span><span>Erros</span></div>{filtered.map((item) => <button key={`${item.clientId}/${item.id}`} onClick={() => setSelectedKey(`${item.clientId}/${item.id}`)}><span><strong>{item.name || item.code || item.id}</strong><small>{item.clientName}</small></span><span className={`status ${screenStatus(item).toLowerCase()}`}>{screenStatus(item)}</span><span className="telemetry-flag" title={telemetryStatus(item, config)}>{telemetryStatus(item, config)}</span><span title="Origem não instrumentada">—</span><span>{durationText(item.telemetry?.schemaVersion >= 3 ? item.telemetry?.counters?.activeTimeMs : null)}</span><span>{elapsedText(item.telemetry?.schemaVersion >= 3 ? item.telemetryUpdatedAt : item.lastSeenAt)}</span><span>{dateText(linkedAtForScreen(item, bindings))}</span><span title="Erros de mídia não instrumentados">—</span></button>)}</div>
+    <div className="telemetry-table telemetry-v1-table"><div className="head"><span>Tela</span><span>Status da tela</span><span>Telemetria</span><span>Origem</span><span>Tempo ativo</span><span>Último sinal</span><span>Vinculada desde</span><span>Erros</span></div>{filtered.map((item) => <button key={`${item.clientId}/${item.id}`} onClick={() => setSelectedKey(`${item.clientId}/${item.id}`)}><span><strong>{item.name || item.code || item.id}</strong><small>{item.clientName}</small></span><span className={`status ${screenStatus(item, now).toLowerCase()}`}>{screenStatus(item, now)}</span><span className="telemetry-flag" title={telemetryStatus(item, config, now)}>{telemetryStatus(item, config, now)}</span><span title="Origem não instrumentada">—</span><span>{durationText(item.telemetry?.schemaVersion >= 3 ? item.telemetry?.counters?.activeTimeMs : null)}</span><span>{elapsedText(getPortalLastSignalMs(item) || null)}</span><span>{dateText(linkedAtForScreen(item, bindings))}</span><span title="Erros de mídia não instrumentados">—</span></button>)}</div>
     {selected && <div className="telemetry-detail" role="dialog" aria-label="Detalhe da tela"><button className="close" onClick={() => setSelectedKey(null)}>Fechar</button><span>{selected.clientName}</span><h2>{selected.name || selected.code || selected.id}</h2>
-      <h3>Identificação</h3><div className="detail-grid"><Field label="screenId">{selected.id}</Field><Field label="deviceId">{bindingForScreen(selected, bindings)?.deviceId || selected.connectedDeviceId || "—"}</Field><Field label="Vínculo">{bindingForScreen(selected, bindings) ? "ACTIVE" : "Sem vínculo ativo confirmado"}</Field><Field label="Versão do app">{selected.telemetry?.session?.appVersion || "—"}</Field><Field label="Tela vinculada desde">{dateText(linkedAtForScreen(selected, bindings))}</Field></div>
-      <h3>Status</h3><div className="detail-grid"><Field label="Tela">{screenStatus(selected)}</Field><Field label="Conectividade">{selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.current?.connectionStatus : "—"}</Field><Field label="Última comunicação">{dateText(selected.telemetry?.schemaVersion >= 3 ? selected.telemetryUpdatedAt : selected.lastSeenAt)}</Field><Field label="Último sinal">{dateText(selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.current?.lastSignalAt : null)}</Field><Field label="Sessão">{selected.telemetry?.session?.sessionId || "—"}</Field><Field label="Início da sessão">{dateText(selected.telemetry?.session?.startedAt)}</Field><Field label="Tempo ativo">{durationText(selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.counters?.activeTimeMs : null)}</Field></div>
+      <h3>Identificação</h3><div className="detail-grid"><Field label="screenId">{selected.id}</Field><Field label="deviceId">{bindingForScreen(selected, bindings)?.deviceId || selected.connectedDeviceId || "—"}</Field><Field label="Vínculo">{bindingForScreen(selected, bindings) ? "ACTIVE" : "Sem vínculo ativo confirmado"}</Field><Field label="Versão do app">{reportedAppVersion(selected) || "—"}</Field><Field label="Tela vinculada desde">{dateText(linkedAtForScreen(selected, bindings))}</Field></div>
+      <h3>Status</h3><div className="detail-grid"><Field label="Tela">{screenStatus(selected, now)}</Field><Field label="Conectividade">{selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.current?.connectionStatus : "—"}</Field><Field label="Última comunicação">{dateText(getPortalLastSignalMs(selected) || null)}</Field><Field label="Último sinal">{dateText(selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.current?.lastSignalAt : null)}</Field><Field label="Sessão">{selected.telemetry?.session?.sessionId || "—"}</Field><Field label="Início da sessão">{dateText(selected.telemetry?.session?.startedAt)}</Field><Field label="Tempo ativo">{durationText(selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.counters?.activeTimeMs : null)}</Field></div>
       <h3>Reprodução</h3><div className="detail-grid">{["Origem", "Playing", "Waiting / stalled", "Erros", "Último erro", "Cache hit", "Tráfego evitado"].map((label) => <Field key={label} label={label}>Não instrumentado</Field>)}</div>
-      <h3>Telemetria</h3><div className="detail-grid"><Field label="Status">{telemetryStatus(selected, config)}</Field><Field label="Último checkpoint">{dateText(selected.telemetryUpdatedAt)}</Field><Field label="Sessão de telemetria">{selected.telemetry?.session?.sessionId || "—"}</Field></div>
+      <h3>Telemetria</h3><div className="detail-grid"><Field label="Status">{telemetryStatus(selected, config, now)}</Field><Field label="Último checkpoint">{dateText(selected.telemetryUpdatedAt)}</Field><Field label="Sessão de telemetria">{selected.telemetry?.session?.sessionId || "—"}</Field></div>
       <h3>Telemetria avançada</h3><div className="detail-grid">{["Cache Hit Rate", "Tráfego consumido", "Tráfego evitado", "Downloads", "Falhas de cache", "Cache parcial", "Economia estimada"].map((label) => <Field key={label} label={label}>Não instrumentado</Field>)}</div>
       <h3>Eventos de mídia</h3><div className="telemetry-events">Não instrumentado</div>
     </div>}

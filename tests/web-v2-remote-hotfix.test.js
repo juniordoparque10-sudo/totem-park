@@ -10,7 +10,7 @@ import {
 test("playlist navigation stays disabled unless the Player reports explicit support", () => {
   assert.deepEqual(getPlaylistNavigationCapability({ versionCode:57 }), {
     supported:false,
-    reason:"Requer atualização do Player",
+    reason:"Capacidade de navega\u00e7\u00e3o n\u00e3o confirmada",
   });
   assert.equal(getPlaylistNavigationCommand("previous", { versionCode:57 }), null);
   const webScreen = {
@@ -25,10 +25,10 @@ test("playlist navigation stays disabled unless the Player reports explicit supp
     ...webScreen,
     connectedDeviceId:"android-device",
   }), null);
-  assert.equal(getPlaylistNavigationCommand("next", {
+  assert.deepEqual(getPlaylistNavigationCommand("next", {
     ...webScreen,
     capabilities:{ ...webScreen.capabilities, platform:"ANDROID" },
-  }), null);
+  }), { type:"nextMedia" });
   const androidV69 = {
     connectedDeviceId:"android-device",
     capabilities:{ platform:"ANDROID", packageName:"br.com.parksolutions.totempark.player.rcsecurelink", versionCode:69, deviceId:"android-device", playlistItemNavigation:true, templatesV2:true, templatesV2DynamicPhase1:true },
@@ -40,10 +40,10 @@ test("playlist navigation stays disabled unless the Player reports explicit supp
     capabilities:{ platform:"ANDROID", packageName:"br.com.parksolutions.totempark", versionCode:70, deviceId:"official-device", playlistItemNavigation:true, templatesV2:true, templatesV2DynamicPhase1:true },
   };
   assert.deepEqual(getPlaylistNavigationCommand("next", officialV70), { type:"nextMedia" });
-  assert.equal(getPlaylistNavigationCommand("next", {
+  assert.deepEqual(getPlaylistNavigationCommand("next", {
     ...officialV70,
     capabilities:{ ...officialV70.capabilities, versionCode:69 },
-  }), null);
+  }), { type:"nextMedia" });
   assert.equal(getPlaylistNavigationCommand("next", {
     ...officialV70,
     capabilities:{ ...officialV70.capabilities, deviceId:"different-device" },
@@ -83,4 +83,51 @@ test("remote control uses the approved playback row and never sends unsupported 
   assert.match(app, /getPlaylistNavigationCommand/);
   assert.match(css, /\.remote-control-panel-inline \.remote-playback-row\s*\{[^}]*grid-template-columns:\s*repeat\(4/);
   assert.match(css, /@media[^}]*max-width:\s*760px[\s\S]*?\.remote-control-panel-inline \.remote-playback-row\s*\{[^}]*grid-template-columns:\s*repeat\(2/);
+});
+
+
+test("navigation remains bound to explicit capability and current device", () => {
+  const screen = {
+    connectedDeviceId: "basic-device",
+    capabilities: {
+      platform: "ANDROID",
+      deviceId: "basic-device",
+      playlistItemNavigation: true,
+    },
+  };
+
+  assert.deepEqual(
+    getPlaylistNavigationCommand("next", screen),
+    { type: "nextMedia" }
+  );
+
+  assert.equal(
+    getPlaylistNavigationCommand("next", {
+      ...screen,
+      connectedDeviceId: null,
+    }),
+    null
+  );
+
+  assert.equal(
+    getPlaylistNavigationCommand("next", {
+      ...screen,
+      capabilities: {
+        ...screen.capabilities,
+        platform: "UNKNOWN",
+      },
+    }),
+    null
+  );
+
+  assert.equal(
+    getPlaylistNavigationCommand("previous", {
+      ...screen,
+      capabilities: {
+        ...screen.capabilities,
+        playlistItemNavigation: false,
+      },
+    }),
+    null
+  );
 });

@@ -1,3 +1,4 @@
+import { isBasicTelemetry, basicReportedVersion } from "./portal-basic-telemetry.js";
 import { isOperationalHeartbeatFresh } from "./operational-telemetry.js";
 
 const SOURCE_GROUPS = Object.freeze({
@@ -20,15 +21,27 @@ export function formatSessionStartedAt(value) {
 
 function nativeVersion(screen = {}, now = Date.now()) {
   screen = screen || {};
+
+  if (isBasicTelemetry(screen.telemetry)) {
+    return basicReportedVersion(screen)
+      || { versionName: null, versionCode: null };
+  }
   const telemetryVersionName = screen?.telemetry?.app?.versionName || null;
   const telemetryVersionCode = screen?.telemetry?.app?.versionCode;
   const hasTelemetryVersion = Boolean(telemetryVersionName) || numeric(telemetryVersionCode);
-  const useFreshTelemetry = hasTelemetryVersion && isOperationalHeartbeatFresh(screen.telemetry, now);
+  const useFreshTelemetry = hasTelemetryVersion;
   const legacyVersionName = screen.playerVersionName || screen.versionName || screen.nativeAppVersion
     || screen.appVersion || screen.playerAppVersion || null;
   const legacyVersionCode = screen.playerVersionCode ?? screen.versionCode;
   const capabilityVersionCode = screen?.capabilities?.platform === "ANDROID"
-    && screen?.capabilities?.packageName === "br.com.parksolutions.totempark.player.rcsecurelink"
+    && [
+      "br.com.parksolutions.totempark.player.rcsecurelink",
+      "br.com.parksolutions.totempark",
+    ].includes(screen?.capabilities?.packageName)
+    && (
+      !screen?.capabilities?.deviceId ||
+      screen.capabilities.deviceId === screen.connectedDeviceId
+    )
     ? screen.capabilities.versionCode
     : null;
   const versionName = useFreshTelemetry
@@ -73,39 +86,107 @@ export const reportedAppVersion = (screen = {}, now = Date.now()) => {
 };
 
 export function isSchema4Traffic(screen = {}) {
-  return Number(screen?.telemetry?.schemaVersion) >= 4 && Boolean(screen?.telemetry?.traffic);
+  return Number(screen?.telemetry?.schemaVersion) === 4 && Boolean(screen?.telemetry?.traffic);
 }
 
 export function isCurrentTelemetryScreen(screen = {}) {
   return screen.portalStatus === "ONLINE";
 }
 
+function getReportedSourceGroup(screen = {}) {
+  if (isBasicTelemetry(screen.telemetry)) {
+    return SOURCE_GROUPS.UNKNOWN;
+  }
+
+  const raw = String(
+    screen.currentMediaSource ||
+    screen.telemetry?.current?.currentMediaSource ||
+    screen.telemetry?.current?.mediaSource ||
+    ""
+  ).trim().toUpperCase();
+
+  const aliases = {
+    CACHE_LOCAL: "LOCAL",
+    CACHE: "LOCAL",
+    INTERNET: "REMOTE",
+    INTERNET_FALLBACK: "FALLBACK",
+  };
+
+  return SOURCE_GROUPS[aliases[raw] || raw]
+    || SOURCE_GROUPS.UNKNOWN;
+}
+
 export function getCurrentSourceGroup(screen = {}) {
-  if (!isCurrentTelemetryScreen(screen)) return SOURCE_GROUPS.UNKNOWN;
-  const value = String(screen?.currentMediaSource || screen?.telemetry?.current?.currentMediaSource || "UNKNOWN").toUpperCase();
-  if (value === "TEMPLATE") return SOURCE_GROUPS.UNKNOWN;
-  return SOURCE_GROUPS[value] || SOURCE_GROUPS.UNKNOWN;
+  if (!isCurrentTelemetryScreen(screen)) {
+    return SOURCE_GROUPS.UNKNOWN;
+  }
+
+  const reported = getReportedSourceGroup(screen);
+
+  // Template identifies content, not a measured network origin.
+  return reported.key === "template"
+    ? SOURCE_GROUPS.UNKNOWN
+    : reported;
 }
 
 export function getPlaybackPresentation(screen = {}) {
-  const current = screen?.telemetry?.current || {};
-  const rawType = String(screen?.currentItemType || current.currentItemType || "").toUpperCase();
-  const rawSource = String(screen?.currentMediaSource || current.currentMediaSource || "UNKNOWN").toUpperCase();
-  const template = rawType.includes("TEMPLATE") || rawSource === "TEMPLATE";
-  const source = template
-    ? SOURCE_GROUPS.TEMPLATE
-    : !isCurrentTelemetryScreen(screen)
-      ? SOURCE_GROUPS.UNKNOWN
-      : SOURCE_GROUPS[rawSource] || SOURCE_GROUPS.UNKNOWN;
+  const basic = isBasicTelemetry(screen.telemetry);
+
+  const basicValid = basic &&
+    Boolean(basicReportedVersion(screen));
+
+  const rawType = String(
+    basic
+      ? (basicValid ? screen.telemetry?.playback?.activeType : "")
+      : (
+          screen.currentItemType ||
+          screen.telemetry?.current?.currentItemType ||
+          ""
+        )
+  ).toUpperCase();
+
+  const reported = getReportedSourceGroup(screen);
+
+  const template = rawType.includes("TEMPLATE")
+    || (!basic && reported.key === "template");
+
+  const source = reported.key === "template"
+    ? SOURCE_GROUPS.UNKNOWN
+    : reported;
+
+  const historical =
+    source.key !== "unknown" &&
+    !isCurrentTelemetryScreen(screen);
+
   return {
-    contentType:template ? "Template" : rawType ? "Mídia" : "Não informado",
-    originKey:source.key,
-    originLabel:source.label,
-    originClassName:source.className,
+    contentType: template
+      ? "Template"
+      : rawType
+        ? "M\u00eddia"
+        : "N\u00e3o informado",
+
+    originKey: source.key,
+
+    originLabel: historical
+      ? `${source.label} (ultimo registro)`
+      : source.label,
+
+    originClassName: source.className,
+
+    originHistorical: historical,
   };
 }
 
 export function getCacheFailureDiagnostic(screen = {}) {
+  if (isBasicTelemetry(screen.telemetry)) {
+    return {
+      instrumented: false,
+      mode: null,
+      count: null,
+      codes: [],
+      label: "N\u00e3o instrumentado",
+    };
+  }
   const mode = String(screen?.cacheFailureMode || "").toLowerCase();
   const count = screen?.cacheFailureCount;
   const rawCodes = screen?.cacheFailureCodes;
@@ -177,25 +258,25 @@ export function getTelemetryCardData(screens = [], now = Date.now()) {
 
   for (const screen of screens) {
     const active = Number(screen?.telemetry?.session?.uptimeSeconds) * 1000;
-    if (Number(screen?.telemetry?.schemaVersion) >= 3 && screen?.telemetry?.session?.uptimeSeconds != null && Number.isFinite(active)
+    if (!isBasicTelemetry(screen?.telemetry) && Number(screen?.telemetry?.schemaVersion) >= 3 && screen?.telemetry?.session?.uptimeSeconds != null && Number.isFinite(active)
       && isCurrentTelemetryScreen(screen) && isOperationalHeartbeatFresh(screen.telemetry, now)) {
       activeTimeMs += Math.max(0, active); activeScreens += 1;
     }
     const cacheStatus = String(screen?.cacheStatus || "").toLowerCase();
     const cached = Number(screen?.cachedItems);
-    if (["pronto", "preparando", "parcial", "erro"].includes(cacheStatus) && screen?.cachedItems != null && Number.isFinite(cached)) {
+    if (!isBasicTelemetry(screen?.telemetry) && ["pronto", "preparando", "parcial", "erro"].includes(cacheStatus) && screen?.cachedItems != null && Number.isFinite(cached)) {
       cacheItems += Math.max(0, cached); cacheScreens += 1;
       if (!isCurrentTelemetryScreen(screen)) cacheOfflineScreens += 1;
     }
-    const version = reportedAppVersion(screen);
+    const version = reportedAppVersion(screen, now);
     if (version) {
       versionCounts.set(version, (versionCounts.get(version) || 0) + 1);
-      if (!latestVersionScreen || compareVersionInfo(nativeVersion(screen), nativeVersion(latestVersionScreen)) > 0) latestVersionScreen = screen;
+      if (!latestVersionScreen || compareVersionInfo(nativeVersion(screen, now), nativeVersion(latestVersionScreen, now)) > 0) latestVersionScreen = screen;
     }
   }
 
   const installed = [...versionCounts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], "pt-BR", { numeric:true }))[0] || null;
-  const latestVersion = reportedAppVersion(latestVersionScreen);
+  const latestVersion = reportedAppVersion(latestVersionScreen, now);
   return {
     activeTimeMs, activeScreens, cacheItems, cacheScreens, cacheOfflineScreens, latestVersionScreen,
     versionCount:latestVersion ? versionCounts.get(latestVersion) || 0 : 0,

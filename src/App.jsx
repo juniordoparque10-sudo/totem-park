@@ -1,3 +1,6 @@
+import { createPortalSubscriptionPool } from "./portal-subscription-pool.js";
+import { readPortalCollectionOnce } from "./portal-one-shot-snapshot.js";
+import { subscribeWhileVisible } from "./portal-visible-snapshot.js";
 import UploadLimitDialog from "./UploadLimitDialog";
 import { uploadLimitBytes, uploadSizeNotice } from "./upload-plan-policy";
 import TelemetryDashboard from "./TelemetryDashboard";
@@ -5093,21 +5096,119 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
     return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => onSnapshot(collection(db, "playerDeviceBindings"), (snapshot) => {
+  useEffect(() => subscribeWhileVisible(collection(db, "playerDeviceBindings"), (snapshot) => {
     setPlayerBindings(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
   }, () => setPlayerBindings([])), []);
 
-  useEffect(() => onSnapshot(doc(db, "settings", "telemetry2a2c"), (snapshot) => {
+  useEffect(() => subscribeWhileVisible(doc(db, "settings", "telemetry2a2c"), (snapshot) => {
     setTelemetryConfig(snapshot.exists() ? snapshot.data() : { enabled: false, screenIds: [], clientIds: [], deviceIds: [] });
   }), []);
 
   useEffect(() => {
-    let unsubScreens = [];
-    let unsubPlaylists = [];
     let active = true;
+    let serverConfirmed = false;
+
+    const clientsById = new Map();
     const clientsRef = collection(db, "clients");
 
-    function applyClientsSnapshot(snapshot) {
+    const screensPool = createPortalSubscriptionPool({
+      subscribe(clientId, isCurrent) {
+        return subscribeWhileVisible(
+          collection(db, "clients", clientId, "screens"),
+          (snapshot) => {
+            if (!active || !isCurrent()) return;
+
+            const client = clientsById.get(clientId);
+            if (!client) return;
+
+            const rows = snapshot.docs.map((item) => ({
+              ...item.data(),
+              id: item.id,
+              clientId,
+              clientName: client.name,
+            }));
+
+            setScreensData((previous) => [
+              ...previous.filter((screen) =>
+                screen.clientId !== clientId
+              ),
+              ...rows,
+            ]);
+          },
+          (error) => {
+            if (active && isCurrent()) {
+              console.log("Erro ao acompanhar telas:", error);
+            }
+          }
+        );
+      },
+    });
+
+    const playlistsPool = createPortalSubscriptionPool({
+      subscribe(clientId, isCurrent) {
+        return subscribeWhileVisible(
+          collection(db, "clients", clientId, "playlists"),
+          (snapshot) => {
+            if (!active || !isCurrent()) return;
+
+            const client = clientsById.get(clientId);
+            if (!client) return;
+
+            const rows = snapshot.docs.map((item) => ({
+              ...item.data(),
+              id: item.id,
+              clientId,
+              clientName: client.name,
+            }));
+
+            setPlaylistsData((previous) => [
+              ...previous.filter((playlist) =>
+                playlist.clientId !== clientId
+              ),
+              ...rows,
+            ]);
+          },
+          (error) => {
+            if (active && isCurrent()) {
+              console.log("Erro ao acompanhar playlists:", error);
+            }
+          }
+        );
+      },
+    });
+
+    function reconcileClientSubscriptions(clientsList) {
+      clientsById.clear();
+
+      clientsList.forEach((client) =>
+        clientsById.set(client.id, client)
+      );
+
+      const ids = clientsList.map((client) => client.id);
+
+      setScreensData((previous) =>
+        previous
+          .filter((screen) => clientsById.has(screen.clientId))
+          .map((screen) => ({
+            ...screen,
+            clientName: clientsById.get(screen.clientId).name,
+          }))
+      );
+
+      setPlaylistsData((previous) =>
+        previous
+          .filter((playlist) => clientsById.has(playlist.clientId))
+          .map((playlist) => ({
+            ...playlist,
+            clientName: clientsById.get(playlist.clientId).name,
+          }))
+      );
+
+      screensPool.reconcile(ids);
+      playlistsPool.reconcile(ids);
+    }
+
+        function applyClientsSnapshot(snapshot) {
       const clientsList = snapshot.docs.map((clientDoc) => ({
         id: clientDoc.id,
         ...clientDoc.data(),
@@ -5118,51 +5219,9 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
       const activeClientIds = new Set(clientsList.map((client) => client.id));
       setScreensData((previous) => previous.filter((screen) => activeClientIds.has(screen.clientId)));
       setPlaylistsData((previous) => previous.filter((playlist) => activeClientIds.has(playlist.clientId)));
-
-      unsubScreens.forEach((unsub) => unsub());
-      unsubPlaylists.forEach((unsub) => unsub());
-
-      unsubScreens = [];
-      unsubPlaylists = [];
-
-      clientsList.forEach((client) => {
-        const screensRef = collection(db, "clients", client.id, "screens");
-        const playlistsRef = collection(db, "clients", client.id, "playlists");
-
-        const screenUnsub = onSnapshot(screensRef, (screensSnapshot) => {
-          const clientScreens = screensSnapshot.docs.map((screenDoc) => ({
-            id: screenDoc.id,
-            clientId: client.id,
-            clientName: client.name,
-            ...screenDoc.data(),
-          }));
-
-          setScreensData((previous) => [
-            ...previous.filter((screen) => screen.clientId !== client.id),
-            ...clientScreens,
-          ]);
-        });
-
-        const playlistUnsub = onSnapshot(playlistsRef, (playlistsSnapshot) => {
-          const clientPlaylists = playlistsSnapshot.docs.map((playlistDoc) => ({
-            id: playlistDoc.id,
-            clientId: client.id,
-            clientName: client.name,
-            ...playlistDoc.data(),
-          }));
-
-          setPlaylistsData((previous) => [
-            ...previous.filter((playlist) => playlist.clientId !== client.id),
-            ...clientPlaylists,
-          ]);
-        });
-
-        unsubScreens.push(screenUnsub);
-        unsubPlaylists.push(playlistUnsub);
-      });
+      reconcileClientSubscriptions(clientsList);
     }
 
-    let serverConfirmed = false;
     function receiveSnapshot(snapshot) {
       if (!active || (serverConfirmed && snapshot.metadata.fromCache)) return;
       if (!snapshot.metadata.fromCache) serverConfirmed = true;
@@ -5182,8 +5241,8 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
     return () => {
       active = false;
       unsubscribeClients();
-      unsubScreens.forEach((unsub) => unsub());
-      unsubPlaylists.forEach((unsub) => unsub());
+      screensPool.dispose();
+      playlistsPool.dispose();
     };
   }, []);
 
@@ -6075,7 +6134,7 @@ function ClientsPage({ onOpenClient }) {
     }
 
     const unsubscribers = clients.flatMap((client) => {
-      const screensUnsub = onSnapshot(
+      const screensUnsub = readPortalCollectionOnce(
         collection(db, "clients", client.id, "screens"),
         (snapshot) => {
           setClientUsage((previous) => ({
@@ -7398,10 +7457,15 @@ function ClientDashboard({ client, access = getClientPlanAccess(client), isMaste
       }
     );
 
-    const unsubScreens = onSnapshot(
+    const unsubScreens = subscribeWhileVisible(
       collection(db, "clients", client.id, "screens"),
       (snapshot) => {
-        setScreens(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+        setScreens(snapshot.docs.map((item) => ({
+          ...item.data(),
+          id: item.id,
+          clientId: client.id,
+          clientName: client.name,
+        })));
         onInitialContentReady?.(client.id);
       }
     );
@@ -8772,7 +8836,7 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
       }
     );
 
-    const unsubScreens = onSnapshot(
+    const unsubScreens = readPortalCollectionOnce(
       collection(db, "clients", client.id, "screens"),
       (snapshot) => {
         setScreens(
@@ -8785,7 +8849,7 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
     );
 
     const unsubBindings = isAdmin
-      ? onSnapshot(collection(db, "playerDeviceBindings"), (snapshot) => {
+      ? readPortalCollectionOnce(collection(db, "playerDeviceBindings"), (snapshot) => {
           setPlayerBindings(snapshot.docs.map((item) => ({ id:item.id, ...item.data() })));
         }, () => setPlayerBindings([]))
       : () => {};
@@ -10203,19 +10267,108 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
     return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    screens.forEach((screen) => {
-      if (screen.code) {
-        syncTvCode(screen.id, screen.code, screen.name);
-      }
-    });
-  }, [screens]);
+  const tvCodeReconciliationRef = useRef(new Map());
 
   useEffect(() => {
-    const unsubScreens = onSnapshot(
+    const entries = tvCodeReconciliationRef.current;
+
+    return () => {
+      entries.clear();
+    };
+  }, [client.id]);
+
+  useEffect(() => {
+    const entries = tvCodeReconciliationRef.current;
+    const activeKeys = new Set();
+
+    screens.forEach((screen) => {
+      if (!screen.code) return;
+
+      const key = JSON.stringify([
+        client.id,
+        screen.id,
+        screen.code,
+      ]);
+
+      activeKeys.add(key);
+
+      const signature = JSON.stringify([
+        screen.name || "",
+        client.name || "",
+      ]);
+
+      if (entries.get(key)?.signature === signature) {
+        return;
+      }
+
+      const entry = { signature };
+      entries.set(key, entry);
+
+      getDoc(doc(db, "tv_codes", screen.code))
+        .then(async (snapshot) => {
+          if (entries.get(key) !== entry) return;
+
+          const existing = snapshot.exists()
+            ? snapshot.data()
+            : null;
+
+          if (
+            existing &&
+            (
+              existing.clientId !== client.id ||
+              existing.screenId !== screen.id
+            )
+          ) {
+            console.warn(
+              "Codigo de TV possui outro vinculo:",
+              screen.code
+            );
+            return;
+          }
+
+          const unchanged =
+            existing &&
+            existing.code === screen.code &&
+            existing.clientId === client.id &&
+            existing.screenId === screen.id &&
+            (existing.screenName || "") ===
+              (screen.name || "") &&
+            (existing.clientName || "") ===
+              (client.name || "");
+
+          if (unchanged) return;
+
+          if (entries.get(key) !== entry) return;
+
+          await syncTvCode(
+            screen.id,
+            screen.code,
+            screen.name
+          );
+        })
+        .catch((error) => {
+          console.warn(
+            "Falha na verificacao do codigo da TV:",
+            error
+          );
+        });
+    });
+
+    for (const key of entries.keys()) {
+      if (!activeKeys.has(key)) entries.delete(key);
+    }
+  }, [screens, client.id, client.name]);
+
+  useEffect(() => {
+    const unsubScreens = subscribeWhileVisible(
       collection(db, "clients", client.id, "screens"),
       (snapshot) => {
-        setScreens(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+        setScreens(snapshot.docs.map((item) => ({
+          ...item.data(),
+          id: item.id,
+          clientId: client.id,
+          clientName: client.name,
+        })));
       }
     );
 
@@ -12050,7 +12203,7 @@ function ClientTemplatesPage({ client, access = getClientPlanAccess(client), isA
       }
     );
 
-    const unsubScreens = onSnapshot(
+    const unsubScreens = readPortalCollectionOnce(
       collection(db, "clients", client.id, "screens"),
       (snapshot) => {
         setScreens(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
@@ -12058,7 +12211,7 @@ function ClientTemplatesPage({ client, access = getClientPlanAccess(client), isA
     );
 
     const unsubBindings = isAdmin
-      ? onSnapshot(collection(db, "playerDeviceBindings"), (snapshot) => {
+      ? readPortalCollectionOnce(collection(db, "playerDeviceBindings"), (snapshot) => {
           setPlayerBindings(snapshot.docs.map((item) => ({ id:item.id, ...item.data() })));
         }, () => setPlayerBindings([]))
       : () => {};

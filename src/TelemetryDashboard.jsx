@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { createPortalMonitoring } from "./portal-monitoring.js";
+import { isBasicTelemetry, isBasicIdentityValid, basicHeartbeatMs } from "./portal-basic-telemetry.js";
+import { createPortalSubscriptionPool } from "./portal-subscription-pool.js";
+import { subscribeWhileVisible } from './portal-visible-snapshot.js';
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, AlertTriangle, Clock3, Database, Download, FileText, Monitor, RefreshCw, Search, Wifi, X } from "lucide-react";
-import { collection, doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
+import { collection, doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { db } from "./firebase";
 import { compareTelemetryScreens, createPortalScreenOrderTracker, formatRelativeCommunication, getPortalLastSignalMs, getPortalScreenStatus, getTelemetryVisualState, sortClientsAlphabetically, timestampMs } from "./portal-status";
 import { bindingForScreen, linkedAtForScreen, measured } from "./telemetry-v1";
@@ -29,6 +33,7 @@ const measuredBytes = (value) => formatBytes(value, { unavailable:"Não medido" 
 const measuredDuration = (seconds) => seconds === null || seconds === undefined ? "Não medido" : fmtDuration(Number(seconds) * 1000);
 const sourceMeta = (screen) => getCurrentSourceGroup(screen);
 const cacheStatus = (screen) => {
+  if (isBasicTelemetry(screen?.telemetry)) return "";
   const status = String(screen?.cacheStatus || "").trim().toLowerCase();
   return ["pronto", "preparando", "parcial", "erro"].includes(status) ? status : "";
 };
@@ -36,7 +41,7 @@ const cacheLabel = (screen) => cacheStatus(screen)
   ? `Cache ${cacheStatus(screen)}`
   : screen?.telemetry?.schemaVersion >= 3 ? "Cache não instrumentado" : "Cache não informado";
 const appVersion = (screen) => reportedAppVersion(screen) || EMPTY;
-const trafficSnapshot = (screen) => Number(screen?.telemetry?.schemaVersion) >= 4 && screen?.telemetry?.traffic
+const trafficSnapshot = (screen) => Number(screen?.telemetry?.schemaVersion) === 4 && screen?.telemetry?.traffic
   ? screen.telemetry.traffic
   : null;
 const mediaCounters = (screen) => {
@@ -116,6 +121,29 @@ export default function TelemetryDashboard({ focusScreen }) {
   const [historyState, setHistoryState] = useState({ status:"loading", rows:[], totals:{}, missingDateKeys:[], errors:[], estimatedReads:0 });
   const [activityHistory, setActivityHistory] = useState({ reads:[] });
   const [clientId, setClientId] = useState("all");
+  const monitoringPoolRef = useRef(null);
+  const monitoringClientsRef = useRef([]);
+  const monitoringClientRef = useRef(clientId);
+
+  useEffect(() => {
+    monitoringClientRef.current = clientId;
+
+    const targets = monitoringClientsRef.current
+      .filter((client) =>
+        clientId === "all" || client.id === clientId
+      )
+      .map((client) => client.id);
+
+    const allowedIds = new Set(targets);
+
+    setScreens((current) =>
+      current.filter((row) =>
+        allowedIds.has(row.clientId)
+      )
+    );
+
+    monitoringPoolRef.current?.reconcile(targets);
+  }, [clientId]);
   const [screenId, setScreenId] = useState("all");
   const [status, setStatus] = useState("all");
   const [source, setSource] = useState("all");
@@ -147,25 +175,108 @@ export default function TelemetryDashboard({ focusScreen }) {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [selectedKey]);
   useEffect(() => {
-    const screenUnsubs = [];
-    const unsubscribe = onSnapshot(collection(db, "clients"), (snapshot) => {
-      screenUnsubs.splice(0).forEach((stop) => stop());
-      const nextClients = sortClientsAlphabetically(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
-      const activeClientIds = new Set(nextClients.map((client) => client.id));
-      setClients(nextClients); setScreens((current) => current.filter((screen) => activeClientIds.has(screen.clientId))); setError("");
-      nextClients.forEach((client) => screenUnsubs.push(onSnapshot(collection(db, "clients", client.id, "screens"), (screenSnapshot) => {
-        const rows = screenSnapshot.docs.map((item) => ({ id: item.id, clientId: client.id, clientName: client.name, ...item.data() }));
-        setScreens((current) => [...current.filter((row) => row.clientId !== client.id), ...rows]); setLoading(false);
-      }, (reason) => { setError(reason.message); setLoading(false); })));
-      if (!nextClients.length) setLoading(false);
-    }, (reason) => { setError(reason.message); setLoading(false); });
-    return () => { unsubscribe(); screenUnsubs.forEach((stop) => stop()); };
+    const clientsById = new Map();
+
+    const pool = createPortalSubscriptionPool({
+      subscribe(key, isCurrent) {
+        return subscribeWhileVisible(
+          collection(db, "clients", key, "screens"),
+          (snapshot) => {
+            if (!isCurrent()) return;
+
+            const client = clientsById.get(key);
+
+            if (!client) return;
+
+            const rows = snapshot.docs.map((item) => ({
+              ...item.data(),
+              id: item.id,
+              clientId: key,
+              clientName: client.name,
+            }));
+
+            setScreens((current) => [
+              ...current.filter((row) => row.clientId !== key),
+              ...rows,
+            ]);
+
+            setLoading(false);
+          },
+          (reason) => {
+            if (!isCurrent()) return;
+            setError(reason.message);
+            setLoading(false);
+          }
+        );
+      },
+      onError(reason) {
+        setError(reason.message);
+        setLoading(false);
+      },
+    });
+
+    monitoringPoolRef.current = pool;
+
+    const stop = subscribeWhileVisible(
+      collection(db, "clients"),
+      (snapshot) => {
+        const nextClients = sortClientsAlphabetically(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
+
+        clientsById.clear();
+
+        nextClients.forEach((client) =>
+          clientsById.set(client.id, client)
+        );
+
+        setClients(nextClients);
+
+        setScreens((current) =>
+          current
+            .filter((row) => clientsById.has(row.clientId))
+            .map((row) => ({
+              ...row,
+              clientName: clientsById.get(row.clientId).name,
+            }))
+        );
+
+        setError("");
+
+        monitoringClientsRef.current = nextClients;
+
+        pool.reconcile(
+          nextClients
+            .filter((client) =>
+              monitoringClientRef.current === "all" ||
+              client.id === monitoringClientRef.current
+            )
+            .map((client) => client.id)
+        );
+
+        if (
+          !nextClients.some((client) =>
+            monitoringClientRef.current === "all" ||
+            client.id === monitoringClientRef.current
+          )
+        ) setLoading(false);
+      },
+      (reason) => {
+        setError(reason.message);
+        setLoading(false);
+      }
+    );
+
+    return () => {
+      stop();
+      monitoringPoolRef.current = null;
+      monitoringClientsRef.current = [];
+      pool.dispose();
+    };
   }, []);
-  useEffect(() => onSnapshot(doc(db, "settings", "telemetry2a2c"), (snapshot) => {
+  useEffect(() => subscribeWhileVisible(doc(db, "settings", "telemetry2a2c"), (snapshot) => {
     const next = snapshot.exists() ? snapshot.data() : { enabled: false, clientIds: [], screenIds: [], deviceIds: [], syncIntervalMs: 300000 };
     setConfig(next); setConfigDraft((next.screenIds || []).join("\n"));
   }, (reason) => setError(reason.message)), []);
-  useEffect(() => onSnapshot(collection(db, "playerDeviceBindings"), (snapshot) => {
+  useEffect(() => subscribeWhileVisible(collection(db, "playerDeviceBindings"), (snapshot) => {
     setBindings(snapshot.docs.map((item) => ({ id: item.id, ...item.data() })));
   }, () => setBindings([])), []);
 
@@ -176,17 +287,67 @@ export default function TelemetryDashboard({ focusScreen }) {
   }
 
   const enriched = useMemo(() => screens.map((screen) => ({ ...screen, portalStatus: getPortalScreenStatus(screen, now), telemetryState: getTelemetryVisualState({ config, screen, now, readError: Boolean(error) }) })), [screens, now, config, error]);
-  const activityClients = useMemo(() => sortClientsAlphabetically(clients), [clients]);
+  const activityClients = useMemo(
+    () => sortClientsAlphabetically(
+      clients.filter((item) =>
+        clientId === "all" || item.id === clientId
+      )
+    ),
+    [clients, clientId]
+  );
+
+  useEffect(() => {
+    setActivityClientId(clientId);
+    setActivityScreenId("all");
+  }, [clientId]);
   const activityScreens = useMemo(() => enriched
     .filter((item) => activityClientId === "all" || item.clientId === activityClientId)
     .sort((left, right) => String(left.name || left.code || left.id).localeCompare(String(right.name || right.code || right.id), "pt-BR")), [enriched, activityClientId]);
   const activityRange = useMemo(() => activityRangeFor(activityDate, activityPeriod), [activityDate, activityPeriod]);
+  const activityStableQueryKey = JSON.stringify({
+    screens: activityScreens
+      .filter((item) =>
+        activityScreenId === "all" ||
+        item.id === activityScreenId
+      )
+      .map((item) =>
+        JSON.stringify([item.clientId, item.id])
+      )
+      .sort(),
+    range: activityRange,
+  });
+
   useEffect(() => {
-    let active = true;
-    const selectedScreens = activityScreens.filter((item) => activityScreenId === "all" || item.id === activityScreenId);
-    readTelemetryActivityHistory(db, selectedScreens, activityRange).then((result) => { if (active) setActivityHistory(result); });
-    return () => { active = false; };
-  }, [activityScreens, activityScreenId, activityRange]);
+    const selectedScreens = activityScreens.filter(
+      (item) =>
+        activityScreenId === "all" ||
+        item.id === activityScreenId
+    );
+
+    const monitoring = createPortalMonitoring({
+      subscribe({ isCurrent }) {
+        if (isCurrent()) {
+          setActivityHistory({ reads: [] });
+        }
+
+        readTelemetryActivityHistory(          db,
+          selectedScreens,
+          activityRange
+        ).then((result) => {
+          if (isCurrent()) setActivityHistory(result);
+        }).catch((error) => {
+          if (isCurrent()) {
+            console.warn(
+              "Erro ao consultar historico de atividade:",
+              error
+            );
+          }
+        });
+      },
+    });
+
+    return () => monitoring.dispose();
+  }, [activityStableQueryKey]);
   const activityPeriods = useMemo(() => activityScreens
     .filter((item) => activityScreenId === "all" || item.id === activityScreenId)
     .flatMap((item) => {
@@ -212,14 +373,49 @@ export default function TelemetryDashboard({ focusScreen }) {
   const historicalQueryKey = useMemo(() => telemetryHistoryQueryKey(historicalScreens, historicalRange), [historicalScreens, historicalRange]);
   const historicalQuery = useMemo(() => JSON.parse(historicalQueryKey), [historicalQueryKey]);
   useEffect(() => {
-    let active = true;
-    readTelemetryHistory(db, historicalQuery.screens, historicalQuery.range).then((result) => {
-      if (!active) return;
-      setHistoryState({ ...result, status:result.permissionDenied ? "permission-denied" : result.hasData ? "ready" : "empty" });
-    }).catch((reason) => {
-      if (active) setHistoryState({ status:"error", rows:[], totals:{}, missingDateKeys:[], errors:[{ error:reason }], estimatedReads:0 });
+    const monitoring = createPortalMonitoring({
+      subscribe({ isCurrent }) {
+        if (isCurrent()) {
+          setHistoryState({
+            status: "loading",
+            rows: [],
+            totals: {},
+            missingDateKeys: [],
+            errors: [],
+            estimatedReads: 0,
+          });
+        }
+
+        readTelemetryHistory(          db,
+          historicalQuery.screens,
+          historicalQuery.range
+        ).then((result) => {
+          if (!isCurrent()) return;
+
+          setHistoryState({
+            ...result,
+            status: result.permissionDenied
+              ? "permission-denied"
+              : result.hasData
+                ? "ready"
+                : "empty",
+          });
+        }).catch((reason) => {
+          if (!isCurrent()) return;
+
+          setHistoryState({
+            status: "error",
+            rows: [],
+            totals: {},
+            missingDateKeys: [],
+            errors: [{ error: reason }],
+            estimatedReads: 0,
+          });
+        });
+      },
     });
-    return () => { active = false; };
+
+    return () => monitoring.dispose();
   }, [historicalQuery]);
   const metrics = useMemo(() => aggregateSchema4Traffic(filtered), [filtered]);
   const cacheFailureSummary = useMemo(() => {
@@ -269,7 +465,7 @@ export default function TelemetryDashboard({ focusScreen }) {
       version: appVersion(item),
       contentType:getPlaybackPresentation(item).contentType,
       origin:getPlaybackPresentation(item).originLabel,
-      activeTimeMs: item.telemetry?.schemaVersion >= 3 ? Number(item.telemetry?.session?.uptimeSeconds) * 1000 : null,
+      activeTimeMs: (!isBasicTelemetry(item.telemetry) && item.telemetry?.schemaVersion >= 3 && measured(item.telemetry?.session?.uptimeSeconds)) ? Number(item.telemetry.session.uptimeSeconds) * 1000 : null,
     }));
     const reportHistory = await readTelemetryHistory(db, ordered, historicalRange);
     const historyByScreen = new Map(reportHistory.byScreen.map((item) => [`${item.clientId}/${item.screenId}`, item]));
@@ -329,6 +525,16 @@ export default function TelemetryDashboard({ focusScreen }) {
       {!filtered.length ? <div className="telemetry-state"><strong>Sem telas para os filtros selecionados</strong><span>Ajuste ou limpe os filtros para visualizar outros dispositivos.</span></div> : <div className="telemetry-table-v2"><div className="head"><span>Status</span><span>Nome da tela</span><span>Cliente / local</span><span>Reprodução atual</span><span>Tipo / origem</span><span>Downloads de mídia</span><span>Última comunicação</span><span>Telemetria</span><span>Versão do app</span></div>{filtered.map((item) => { const playback = getPlaybackPresentation(item); return <button key={`${item.clientId}-${item.id}`} onClick={() => setSelectedKey(`${item.clientId}/${item.id}`)}><span><i className={`screen-state-dot ${item.portalStatus.toLowerCase()}`} />{STATUS_LABELS[item.portalStatus]}</span><span><strong>{item.name || item.code || item.id}</strong><small>{item.currentPlaylistName || item.telemetry?.current?.playlistId || "Playlist não informada"}</small></span><span><strong>{item.clientName}</strong><small>{item.location || "Local não informado"} · Vinculada desde: {linkedAtForScreen(item, bindings) ? new Date(timestampMs(linkedAtForScreen(item, bindings))).toLocaleDateString("pt-BR") : EMPTY}</small></span><span><strong>{item.nowPlayingTitle || item.telemetry?.current?.currentItemId || "Não informado"}</strong><small>{item.telemetry?.schemaVersion >= 3 && item.nowPlayingTitle ? "Último registro do Player · " : ""}{item.nowPlayingIndex && item.nowPlayingTotal ? `Item ${item.nowPlayingIndex}/${item.nowPlayingTotal}` : "Posição não informada"}</small></span><span className="telemetry-origin-cell"><b className={`origin-badge ${playback.originClassName}`}>Origem efetiva: {playback.originLabel}</b><small>Tipo de conteúdo: {playback.contentType} · {cacheLabel(item)}</small></span><span>{mediaCounters(item) ? fmtBytes(mediaCounters(item).bytesDownloaded) : EMPTY}</span><span>{formatRelativeCommunication(lastCommunication(item), now)}</span><span>{telemetryLabel(item, now)}</span><span className="telemetry-app-version">{appVersion(item)}</span></button>; })}</div>}
     </section>
     <section className="telemetry-events-summary" id="telemetry-events"><h2>Eventos e Logs</h2><p>Selecione uma tela na tabela para visualizar os eventos recentes disponíveis.</p><div><span>Telemetria ativa <b>{activeTelemetry}</b></span><span>Aguardando primeiro sinal <b>{waitingTelemetry}</b></span><span>Dados desatualizados <b>{filtered.filter((item) => item.telemetryState === "STALE").length}</b></span></div></section>
-    {selected && <div className="telemetry-detail"><button className="close" onClick={() => setSelectedKey(null)}>Fechar</button><span>{selected.clientName}</span><h2>{selected.name || selected.code || selected.id}</h2><div className="detail-grid"><p><b>Status da tela</b>{STATUS_LABELS[selected.portalStatus]}</p><p><b>Última comunicação</b>{formatRelativeCommunication(lastCommunication(selected), now)}</p><p><b>Status da telemetria</b>{telemetryLabel(selected, now)}</p><p><b>Vinculada desde</b>{linkedAtForScreen(selected, bindings) ? new Date(timestampMs(linkedAtForScreen(selected, bindings))).toLocaleString("pt-BR") : EMPTY}</p><p><b>Início da sessão</b>{formatSessionStartedAt(selected.telemetry?.session?.sessionStartedAt)}</p><p><b>Tempo ativo</b>{selected.telemetry?.schemaVersion >= 3 && measured(selected.telemetry?.session?.uptimeSeconds) ? fmtDuration(Number(selected.telemetry.session.uptimeSeconds) * 1000) : EMPTY}</p><p><b>Estado do Player</b>{selected.telemetry?.player?.state || EMPTY}</p><p><b>Conectividade</b>{selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.current?.networkStatus || EMPTY : EMPTY}</p><p><b>Último heartbeat</b>{selected.telemetry?.schemaVersion >= 3 && timestampMs(selected.telemetry?.session?.lastHeartbeatAt) ? formatRelativeCommunication(selected.telemetry.session.lastHeartbeatAt, now) : EMPTY}</p><p><b>Último dado de telemetria</b>{timestampMs(selected.telemetryUpdatedAt) ? formatRelativeCommunication(selected.telemetryUpdatedAt, now) : "Aguardando dados"}</p><p><b>Versão do app</b>{appVersion(selected)}</p><p><b>Tipo de conteúdo</b>{getPlaybackPresentation(selected).contentType}</p><p><b>Origem efetiva</b>{getPlaybackPresentation(selected).originLabel}</p><p><b>Cache</b>{cacheStatus(selected) ? `${cacheLabel(selected)} ${selected.cachedItems || 0}/${selected.totalCacheableItems || 0}` : cacheLabel(selected)}</p><p><b>Dispositivo</b>{bindingForScreen(selected, bindings)?.deviceId || selected.connectedDeviceId || selected.activeDeviceId || EMPTY}</p><p><b>Item atual</b>{selected.nowPlayingIndex && selected.nowPlayingTotal ? `${selected.nowPlayingIndex}/${selected.nowPlayingTotal}` : EMPTY}</p></div><h3>Tráfego e cache</h3><div className="detail-grid"><p title="Inclui Firebase, APIs, downloads, mídia remota e dados dinâmicos."><b>Internet total do aplicativo (RX + TX)</b>{trafficSnapshot(selected)?.networkMeasurementSupported ? formatBytes(Number(trafficSnapshot(selected).appInternetReceivedBytes) + Number(trafficSnapshot(selected).appInternetSentBytes)) : "Não instrumentado"}</p><p><b>Recebido (RX)</b>{trafficSnapshot(selected)?.networkMeasurementSupported ? trafficValue(selected, "appInternetReceivedBytes") : "Não instrumentado"}</p><p><b>Enviado (TX)</b>{trafficSnapshot(selected)?.networkMeasurementSupported ? trafficValue(selected, "appInternetSentBytes") : "Não instrumentado"}</p><p><b>Reutilizado do cache</b>{trafficValue(selected, "localMediaReusedBytes")}</p><p><b>Tráfego evitado</b>{trafficValue(selected, "trafficAvoidedBytes")}</p><p><b>Cache hit rate</b>{trafficSnapshot(selected) ? trafficSnapshot(selected).cacheHitRate === null ? "Sem reproduções cacheáveis" : `${(trafficSnapshot(selected).cacheHitRate * 100).toLocaleString("pt-BR", { maximumFractionDigits:1 })}%` : "Não instrumentado"}</p><p><b>Downloads de mídia</b>{trafficValue(selected, "mediaDownloadedBytes")}</p><p><b>Modo de falha do cache</b>{getCacheFailureDiagnostic(selected).label}</p><p><b>Quantidade de falhas</b>{getCacheFailureDiagnostic(selected).instrumented ? getCacheFailureDiagnostic(selected).count : "Não instrumentado"}</p><p><b>Códigos de falha</b>{getCacheFailureDiagnostic(selected).instrumented ? getCacheFailureDiagnostic(selected).codes.join(", ") || "Nenhum" : "Não instrumentado"}</p></div><h3>Eventos recentes</h3><div className="telemetry-events"><p className="empty-copy">A telemetria envia contadores agregados, sem logs individuais de reprodução.</p></div></div>}
+    {selected && <div className="telemetry-detail"><button className="close" onClick={() => setSelectedKey(null)}>Fechar</button><span>{selected.clientName}</span><h2>{selected.name || selected.code || selected.id}</h2><div className="detail-grid"><p><b>Status da tela</b>{STATUS_LABELS[selected.portalStatus]}</p><p><b>Última comunicação</b>{formatRelativeCommunication(lastCommunication(selected), now)}</p><p><b>Status da telemetria</b>{telemetryLabel(selected, now)}</p><p><b>Vinculada desde</b>{linkedAtForScreen(selected, bindings) ? new Date(timestampMs(linkedAtForScreen(selected, bindings))).toLocaleString("pt-BR") : EMPTY}</p><p><b>Início da sessão</b>{formatSessionStartedAt(
+          isBasicTelemetry(selected.telemetry)
+            ? (isBasicIdentityValid(selected) ? selected.telemetry.session?.startedAt : null)
+            : selected.telemetry?.session?.sessionStartedAt
+        )}</p><p><b>Tempo ativo</b>{!isBasicTelemetry(selected.telemetry) && selected.telemetry?.schemaVersion >= 3 && measured(selected.telemetry?.session?.uptimeSeconds) ? fmtDuration(Number(selected.telemetry.session.uptimeSeconds) * 1000) : EMPTY}</p><p><b>Estado do Player</b>{selected.telemetry?.player?.state || EMPTY}</p><p><b>Conectividade</b>{isBasicTelemetry(selected.telemetry)
+          ? (isBasicIdentityValid(selected) ? selected.telemetry.connection?.state || EMPTY : EMPTY)
+          : selected.telemetry?.schemaVersion >= 3 ? selected.telemetry?.current?.networkStatus || EMPTY : EMPTY}</p><p><b>Último heartbeat</b>{isBasicTelemetry(selected.telemetry)
+          ? (basicHeartbeatMs(selected) ? formatRelativeCommunication(basicHeartbeatMs(selected), now) : EMPTY)
+          : selected.telemetry?.schemaVersion >= 3 && timestampMs(selected.telemetry?.session?.lastHeartbeatAt)
+            ? formatRelativeCommunication(selected.telemetry.session.lastHeartbeatAt, now)
+            : EMPTY}</p><p><b>Último dado de telemetria</b>{timestampMs(selected.telemetryUpdatedAt) ? formatRelativeCommunication(selected.telemetryUpdatedAt, now) : "Aguardando dados"}</p><p><b>Versão do app</b>{appVersion(selected)}</p><p><b>Tipo de conteúdo</b>{getPlaybackPresentation(selected).contentType}</p><p><b>Origem efetiva</b>{getPlaybackPresentation(selected).originLabel}</p><p><b>Cache</b>{cacheStatus(selected) ? `${cacheLabel(selected)} ${selected.cachedItems || 0}/${selected.totalCacheableItems || 0}` : cacheLabel(selected)}</p><p><b>Dispositivo</b>{bindingForScreen(selected, bindings)?.deviceId || selected.connectedDeviceId || selected.activeDeviceId || EMPTY}</p><p><b>Item atual</b>{selected.nowPlayingIndex && selected.nowPlayingTotal ? `${selected.nowPlayingIndex}/${selected.nowPlayingTotal}` : EMPTY}</p></div><h3>Tráfego e cache</h3><div className="detail-grid"><p title="Inclui Firebase, APIs, downloads, mídia remota e dados dinâmicos."><b>Internet total do aplicativo (RX + TX)</b>{trafficSnapshot(selected)?.networkMeasurementSupported ? formatBytes(Number(trafficSnapshot(selected).appInternetReceivedBytes) + Number(trafficSnapshot(selected).appInternetSentBytes)) : "Não instrumentado"}</p><p><b>Recebido (RX)</b>{trafficSnapshot(selected)?.networkMeasurementSupported ? trafficValue(selected, "appInternetReceivedBytes") : "Não instrumentado"}</p><p><b>Enviado (TX)</b>{trafficSnapshot(selected)?.networkMeasurementSupported ? trafficValue(selected, "appInternetSentBytes") : "Não instrumentado"}</p><p><b>Reutilizado do cache</b>{trafficValue(selected, "localMediaReusedBytes")}</p><p><b>Tráfego evitado</b>{trafficValue(selected, "trafficAvoidedBytes")}</p><p><b>Cache hit rate</b>{trafficSnapshot(selected) ? trafficSnapshot(selected).cacheHitRate === null ? "Sem reproduções cacheáveis" : `${(trafficSnapshot(selected).cacheHitRate * 100).toLocaleString("pt-BR", { maximumFractionDigits:1 })}%` : "Não instrumentado"}</p><p><b>Downloads de mídia</b>{trafficValue(selected, "mediaDownloadedBytes")}</p><p><b>Modo de falha do cache</b>{getCacheFailureDiagnostic(selected).label}</p><p><b>Quantidade de falhas</b>{getCacheFailureDiagnostic(selected).instrumented ? getCacheFailureDiagnostic(selected).count : "Não instrumentado"}</p><p><b>Códigos de falha</b>{getCacheFailureDiagnostic(selected).instrumented ? getCacheFailureDiagnostic(selected).codes.join(", ") || "Nenhum" : "Não instrumentado"}</p></div><h3>Eventos recentes</h3><div className="telemetry-events"><p className="empty-copy">A telemetria envia contadores agregados, sem logs individuais de reprodução.</p></div></div>}
   </section>;
 }

@@ -61,18 +61,44 @@ test("fresh operational telemetry version outranks stale legacy screen version",
   assert.equal(reportedAppVersion(screen, now), "1.0.0-v65-lite-recovery-r1 (65)");
 });
 
-test("stale operational telemetry remains historical and does not replace legacy version", () => {
+test("reported operational version persists after heartbeat expires", () => {
   const now = Date.parse("2026-10-24T15:00:00.000Z");
+
   const screen = {
-    playerVersionName:"1.0.0-v63-experimental",
-    playerVersionCode:63,
-    telemetry:{
-      schemaVersion:4,
-      session:{ lastHeartbeatAt:"2026-10-24T14:50:00.000Z" },
-      app:{ versionName:"1.0.0-v65-lite-recovery-r1", versionCode:65 },
+    playerVersionName: "1.0.0-v63-experimental",
+    playerVersionCode: 63,
+    telemetry: {
+      schemaVersion: 4,
+      session: {
+        lastHeartbeatAt: "2026-10-24T14:50:00.000Z",
+      },
+      app: {
+        versionName: "1.0.0-v65-lite-recovery-r1",
+        versionCode: 65,
+      },
     },
   };
-  assert.equal(reportedAppVersion(screen, now), "1.0.0-v63-experimental (63)");
+
+  assert.equal(
+    reportedAppVersion(screen, now),
+    "1.0.0-v65-lite-recovery-r1 (65)"
+  );
+
+  assert.equal(
+    reportedAppVersion(
+      { ...screen, portalStatus: "OFFLINE" },
+      now + 86400000
+    ),
+    "1.0.0-v65-lite-recovery-r1 (65)"
+  );
+
+  assert.equal(
+    reportedAppVersion({
+      playerVersionName: screen.playerVersionName,
+      playerVersionCode: screen.playerVersionCode,
+    }, now),
+    "1.0.0-v63-experimental (63)"
+  );
 });
 
 test("Android capability is the final version fallback but never outranks fresh telemetry", () => {
@@ -134,30 +160,59 @@ test("cache failure diagnostics preserve missing data and validate existing fiel
 });
 
 test("content type stays separate from effective playback origin", () => {
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V2", currentMediaSource:"TEMPLATE" } } }), {
-    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
+
+  const cases = [
+    ["TEMPLATE_V2", "TEMPLATE", "Template", "unknown", "N\u00e3o medida", "unknown"],
+    ["TEMPLATE_V1", "UNKNOWN", "Template", "unknown", "N\u00e3o medida", "unknown"],
+    ["", "TEMPLATE", "Template", "unknown", "N\u00e3o medida", "unknown"],
+    ["", "", "N\u00e3o informado", "unknown", "N\u00e3o medida", "unknown"],
+    ["VIDEO", "LOCAL", "M\u00eddia", "local", "Local", "local"],
+    ["IMAGE", "REMOTE", "M\u00eddia", "remote", "Remota", "internet"],
+    ["VIDEO", "FALLBACK", "M\u00eddia", "fallback", "Fallback", "fallback"],
+    ["VIDEO", "MIXED", "M\u00eddia", "mixed", "H\u00edbrida", "mixed"],
+    ["TEMPLATE_V2", "LOCAL", "Template", "local", "Local", "local"],
+  ];
+
+  for (const [
+    type,
+    source,
+    contentType,
+    originKey,
+    originLabel,
+    originClassName,
+  ] of cases) {
+
+    const screen = {
+      portalStatus: "ONLINE",
+      telemetry: {
+        current: {
+          currentItemType: type,
+          currentMediaSource: source,
+        },
+      },
+    };
+
+    assert.deepEqual(
+      getPlaybackPresentation(screen),
+      {
+        contentType,
+        originKey,
+        originLabel,
+        originClassName,
+        originHistorical: false,
+      }
+    );
+  }
+
+  const offline = getPlaybackPresentation({
+    portalStatus: "OFFLINE",
+    currentItemType: "VIDEO",
+    currentMediaSource: "LOCAL",
   });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"TEMPLATE_V1", currentMediaSource:"UNKNOWN" } } }), {
-    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
-  });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"", currentMediaSource:"TEMPLATE" } } }), {
-    contentType:"Template", originKey:"template", originLabel:"Template", originClassName:"template",
-  });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{} } }), {
-    contentType:"Não informado", originKey:"unknown", originLabel:"Não medida", originClassName:"unknown",
-  });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"LOCAL" } } }), {
-    contentType:"Mídia", originKey:"local", originLabel:"Local", originClassName:"local",
-  });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"IMAGE", currentMediaSource:"REMOTE" } } }), {
-    contentType:"Mídia", originKey:"remote", originLabel:"Remota", originClassName:"internet",
-  });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"FALLBACK" } } }), {
-    contentType:"Mídia", originKey:"fallback", originLabel:"Fallback", originClassName:"fallback",
-  });
-  assert.deepEqual(getPlaybackPresentation({ portalStatus:"ONLINE", telemetry:{ current:{ currentItemType:"VIDEO", currentMediaSource:"MIXED" } } }), {
-    contentType:"Mídia", originKey:"mixed", originLabel:"Híbrida", originClassName:"mixed",
-  });
+
+  assert.equal(offline.originKey, "local");
+  assert.equal(offline.originHistorical, true);
+  assert.match(offline.originLabel, /registro/);
 });
 
 test("current media source uses the complete schema 4 grouping", () => {

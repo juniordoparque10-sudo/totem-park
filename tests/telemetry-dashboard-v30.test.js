@@ -48,7 +48,20 @@ test("media download card does not claim an unavailable individual timestamp", (
 });
 
 test("preserves the existing Firebase listeners and operational integrations", () => {
-  assert.equal((dashboard.match(/\bonSnapshot\s*\(/g) || []).length, 4);
+  assert.equal((dashboard.match(/\bonSnapshot\s*\(/g) || []).length, 0);
+  assert.equal((dashboard.match(/\bsubscribeWhileVisible\s*\(/g) || []).length, 4);
+  assert.match(dashboard, /createPortalSubscriptionPool/);
+  assert.match(dashboard, /pool\.dispose\(\)/);
+  assert.match(dashboard, /monitoringPoolRef\.current\?\.reconcile/);
+
+  const wrapper = readFileSync(
+    new URL("../src/portal-visible-snapshot.js", import.meta.url),
+    "utf8"
+  );
+
+  assert.equal((wrapper.match(/\bonSnapshot\s*\(/g) || []).length, 1);
+  assert.match(wrapper, /createPortalMonitoring/);
+  assert.match(wrapper, /monitoring\.dispose\(\)/);
   assert.doesNotMatch(dashboard, /\bgetDocs\b|\bcollectionGroup\b/);
   assert.match(dashboard, /renderTelemetryPdfReport/);
   assert.match(dashboard, /createPortalScreenOrderTracker/);

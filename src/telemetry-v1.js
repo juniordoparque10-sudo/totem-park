@@ -1,3 +1,4 @@
+import { getPortalScreenStatus } from "./portal-status.js";
 export function timestampMs(value) {
   if (typeof value?.toMillis === "function") return value.toMillis();
   if (typeof value?.seconds === "number") return value.seconds * 1000;
@@ -23,17 +24,11 @@ export function linkedAtForScreen(screen, bindings = []) {
 }
 
 export function screenStatus(screen, now = Date.now()) {
-  const lastSeen = Math.max(...[
-    screen?.lastSeenAt,
-    screen?.lastCommandExecutedAt,
-    screen?.lastMediaUpdateAt,
-  ].map((value) => timestampMs(value) || 0));
-  if (lastSeen === null) return "OFFLINE";
-  const age = now - lastSeen;
-  if (!Number.isFinite(age)) return "OFFLINE";
-  if (age < 45_000) return "ONLINE";
-  if (age < 120_000) return "ATENÇÃO";
-  return "OFFLINE";
+  const status = getPortalScreenStatus(screen, now);
+
+  return status === "ATTENTION"
+    ? "ATEN\u00c7\u00c3O"
+    : status;
 }
 
 export function telemetryStatus(screen, config, now = Date.now()) {
