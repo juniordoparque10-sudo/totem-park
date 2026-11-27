@@ -16,14 +16,14 @@ function operationalAccess(client, financial, today) {
   return { ...combined, hasTemporaryUnlock: false };
 }
 
-function validateActivation(input) {
+function validateActivation(input, { allowZero = false } = {}) {
   if (!input.clientId || !input.planKey || !input.planName) throw new Error("invalid-activation");
   parseCivilDate(input.startDate); parseCivilDate(input.endDate); parseCivilDate(input.firstDueDate);
   if (input.endDate < input.startDate || input.firstDueDate < input.startDate || input.firstDueDate > input.endDate) throw new Error("invalid-contract-dates");
   if (!["monthly", "annual"].includes(input.billingPeriod)) throw new Error("invalid-billing-period");
   const competence = normalizeCompetence({ billingPeriod: input.billingPeriod, competence: input.firstCompetence });
   const amountCents = Number(input.amountCents);
-  if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("invalid-amount");
+  if (!Number.isInteger(amountCents) || amountCents < (allowZero ? 0 : 1)) throw new Error("invalid-amount");
   const anchor = Number(input.billingAnchorDay);
   if (!Number.isInteger(anchor) || anchor < 1 || anchor > 31) throw new Error("invalid-anchor-day");
   return { ...input, firstCompetence: competence, amountCents, billingAnchorDay: anchor };
@@ -32,6 +32,18 @@ function validateActivation(input) {
 function legacyFinancial(client, today) {
   if (!client.dueDate) return { restriction: "none", daysOverdue: 0 };
   return evaluateFinancialState({ invoices: [{ id: "legacy", dueDate: client.dueDate, status: "pending" }], today });
+}
+
+function dueDateForCompetence(competence, billingPeriod, anchorDay, fallback) {
+  if (billingPeriod !== "monthly" || !/^\d{4}-\d{2}$/.test(String(competence || ""))) return fallback;
+  const [year, month] = competence.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${year}-${String(month).padStart(2, "0")}-${String(Math.min(anchorDay, lastDay)).padStart(2, "0")}`;
+}
+
+function clientProfilePatch(profile = {}) {
+  const allowed = ["name", "screensLimit", "storageLimitBytes", "maxVideoSizeBytes", "maxImageSizeBytes", "status", "premiumTemplatesEnabled", "marketingEnabled", "setupEnabled", "setupStatus", "setupFee", "setupPaidStatus", "setupPaidAt", "setupMethod", "setupStartDate", "setupCompletedAt", "setupNotes", "demoWatermarkEnabled", "demoTickerEnabled", "demoTickerText"];
+  return Object.fromEntries(allowed.filter((key) => Object.hasOwn(profile, key)).map((key) => [key, profile[key]]));
 }
 
 function createBillingService({ repository, previewSecret, now = () => new Date() }) {
@@ -111,6 +123,44 @@ function createBillingService({ repository, previewSecret, now = () => new Date(
     return result;
   }
 
+  async function createClientAccount(actor, { clientId, uid, email, clientData = {}, financial }) {
+    const input = validateActivation({ ...financial, clientId }, { allowZero: true });
+    if (!clientId || uid !== clientId || !email) throw new Error("invalid-client-identity");
+    const existing = await repository.getClientByUid(uid);
+    if (existing) {
+      if (existing.id === clientId && String(existing.email || "").toLowerCase() === String(email).toLowerCase()) return { repeated: true, clientId };
+      throw new Error("client-identity-conflict");
+    }
+    const timestamp = now().toISOString();
+    const contractId = eventId("contract", `${clientId}:${input.startDate}:${input.firstCompetence}`);
+    const invoice = { id: invoiceId(contractId, input.firstCompetence), clientId, contractId, schemaVersion: 1, competence: input.firstCompetence, billingPeriod: input.billingPeriod, amountCents: input.amountCents, currency: "BRL", dueDate: input.firstDueDate, status: input.firstDueDate < isoDay(now()) ? "overdue" : "pending", paymentOrigin: null, externalReference: null, createdAt: timestamp, updatedAt: timestamp };
+    const financialState = evaluateFinancialState({ invoices: [invoice], today: isoDay(now()) });
+    const projectedAccess = operationalAccess(clientData, financialState, isoDay(now()));
+    const contract = { id: contractId, clientId, schemaVersion: 1, planKey: input.planKey, planName: input.planName, startDate: input.startDate, endDate: input.endDate, status: "active", financialMode: "active", billingPeriod: input.billingPeriod, billingAnchorDay: input.billingAnchorDay, firstCompetence: input.firstCompetence, nextCompetence: nextCompetence({ billingPeriod: input.billingPeriod, competence: input.firstCompetence }), nextInvoiceDueDate: nextDueDate({ dueDate: input.firstDueDate, billingPeriod: input.billingPeriod, anchorDay: input.billingAnchorDay }), defaultAmountCents: input.amountCents, currency: "BRL", activatedAt: timestamp, activatedByUid: actor.uid, activatedByEmail: actor.email };
+    const client = { ...clientData, id: clientId, uid, email, accountStatus: "active", financialModelVersion: 1, financialMode: "active", activeContractId: contractId, financialStatus: projectedAccess.status, financialRestriction: projectedAccess.restriction, financialDaysOverdue: projectedAccess.daysOverdue, financialReferenceInvoiceId: projectedAccess.referenceInvoiceId, financialRevision: 1, financialUpdatedAt: timestamp, createdAt: timestamp, updatedAt: timestamp };
+    const audit = { id: eventId("onboarding", clientId), type: "financial_activation", idempotencyKey: `onboarding-${clientId}`, clientId, contractId, invoiceId: invoice.id, actorUid: actor.uid, actorEmail: actor.email, createdAt: timestamp, origin: "client_onboarding" };
+    return repository.createClientWithFinancial({ client, contract, invoice, audit });
+  }
+
+  async function settleInvoicesBatch(actor, { clientId, invoiceIds, idempotencyKey, paidAt }) {
+    const uniqueIds = [...new Set((invoiceIds || []).map((value) => String(value || "").trim()).filter(Boolean))];
+    if (!uniqueIds.length) throw new Error("batch-empty");
+    if (uniqueIds.length !== (invoiceIds || []).length) throw new Error("batch-duplicate-invoice");
+    if (uniqueIds.length > 20) throw new Error("batch-too-large");
+    if (!String(idempotencyKey || "").trim()) throw new Error("idempotency-key-required");
+    const timestamp = now().toISOString();
+    const audits = uniqueIds.map((targetInvoiceId) => ({
+      id: eventId("batch-settlement", `${idempotencyKey}:${targetInvoiceId}`),
+      type: "invoice_settled_batch", idempotencyKey, clientId, invoiceId: targetInvoiceId,
+      actorUid: actor.uid, actorEmail: actor.email, createdAt: timestamp,
+    }));
+    return repository.settleInvoicesBatch({
+      clientId, invoiceIds: uniqueIds, idempotencyKey, audits, actor,
+      paidAt: paidAt || timestamp,
+      buildClientPatch: (invoices) => financialPatch(evaluateFinancialState({ invoices, today: isoDay(now()) }), timestamp),
+    });
+  }
+
   async function reverseSettlement(actor, { clientId, invoiceId: targetInvoiceId, idempotencyKey, reason }) {
     if (!String(reason || "").trim()) throw new Error("reversal-reason-required");
     const invoice = await repository.getInvoice(clientId, targetInvoiceId);
@@ -167,7 +217,28 @@ function createBillingService({ repository, previewSecret, now = () => new Date(
     return repository.renew({ clientId, contractId: contract.id, expectedEndDate: contract.endDate, newEndDate, audit });
   }
 
-  return { previewActivation, confirmActivation, settleInvoice, reverseSettlement, previewReversion, confirmReversion, renewContract };
+  async function updateContract(actor, { clientId, startDate, endDate, billingAnchorDay, billingPeriod, planKey, planName, amountCents, profile, idempotencyKey }) {
+    parseCivilDate(startDate); parseCivilDate(endDate);
+    const anchor = Number(billingAnchorDay);
+    const amount = Number(amountCents);
+    if (endDate < startDate) throw new Error("invalid-contract-dates");
+    if (!Number.isInteger(anchor) || anchor < 1 || anchor > 31) throw new Error("invalid-anchor-day");
+    if (!["monthly", "annual"].includes(billingPeriod)) throw new Error("invalid-billing-period");
+    if (!planKey || !planName || !Number.isInteger(amount) || amount < 0 || (amount === 0 && planKey !== "demonstracao")) throw new Error("invalid-contract-commercial-data");
+    const client = await repository.getClient(clientId);
+    if (!client || client.financialMode !== "active" || !client.activeContractId) throw new Error("financial-model-not-active");
+    const contract = await repository.getContract(clientId, client.activeContractId);
+    if (!contract || contract.status !== "active") throw new Error("financial-contract-not-active");
+    const timestamp = now().toISOString();
+    const nextInvoiceDueDate = dueDateForCompetence(contract.nextInvoiceDueDate?.slice(0, 7), "monthly", anchor, contract.nextInvoiceDueDate);
+    const nextCompetenceValue = billingPeriod === "annual" ? nextInvoiceDueDate.slice(0, 4) : nextInvoiceDueDate.slice(0, 7);
+    const patch = { startDate, endDate, billingAnchorDay: anchor, billingPeriod, planKey, planName, defaultAmountCents: amount, nextInvoiceDueDate, nextCompetence: nextCompetenceValue, updatedAt: timestamp };
+    const clientPatch = { ...clientProfilePatch(profile), plan: planName, billing: billingPeriod === "annual" ? "Anual" : "Mensal", startDate };
+    const audit = { id: eventId("contract-update", idempotencyKey), type: "contract_updated", idempotencyKey, clientId, contractId: contract.id, actorUid: actor.uid, actorEmail: actor.email, createdAt: timestamp, before: { startDate: contract.startDate, endDate: contract.endDate, billingAnchorDay: contract.billingAnchorDay }, after: patch };
+    return repository.updateContract({ clientId, contractId: contract.id, expectedContract: { startDate: contract.startDate, endDate: contract.endDate, billingAnchorDay: contract.billingAnchorDay }, patch, clientPatch, audit });
+  }
+
+  return { previewActivation, createClientAccount, confirmActivation, settleInvoice, settleInvoicesBatch, reverseSettlement, previewReversion, confirmReversion, renewContract, updateContract };
 }
 
 module.exports = { createBillingService, validateActivation, eventId };

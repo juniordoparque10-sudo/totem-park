@@ -20,3 +20,5 @@ export const previewPermanentClientDeletion = callable("previewPermanentClientDe
 export const confirmPermanentClientDeletion = callable("confirmPermanentClientDeletion");
 export const previewOrphanAuthRemoval = callable("previewOrphanAuthRemoval");
 export const confirmOrphanAuthRemoval = callable("confirmOrphanAuthRemoval");
+
+export const updateClientEmail = callable("updateClientEmail");

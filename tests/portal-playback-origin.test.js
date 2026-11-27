@@ -262,7 +262,7 @@ test("BASIC playlist mode preserves reported template content", () => {
   assert.equal(getPlaybackBadge({
     ...screen,
     connectedDeviceId: "different-device",
-  }).key, "unknown");
+  }).key, "template");
 
   assert.equal(getPlaybackBadge({
     ...screen,
@@ -273,4 +273,44 @@ test("BASIC playlist mode preserves reported template content", () => {
     ...screen,
     nowPlayingType: "",
   }).contentType, "N\u00e3o informado");
+});
+
+
+test("BASIC screen document reports template independently of stale identity", () => {
+  const screen = {
+    id: "screen1",
+    clientId: "client1",
+    connectedDeviceId: "current-device",
+    portalStatus: "ONLINE",
+    nowPlayingTitle: "Smart Lobby",
+    nowPlayingType: "Template smart-lobby",
+    currentMediaSource: "TEMPLATE",
+    telemetry: {
+      schemaVersion: 5,
+      profile: "BASIC",
+      identity: {
+        screenId: "screen1",
+        clientId: "client1",
+        deviceId: "old-device",
+      },
+      playback: {
+        activeType: "PLAYLIST",
+      },
+    },
+  };
+
+  assert.equal(getPlaybackBadge(screen).key, "template");
+  assert.equal(getPlaybackPresentation(screen).contentType, "Template");
+
+  assert.equal(getCurrentSourceGroup(screen).key, "unknown");
+
+  assert.equal(getPlaybackBadge({
+    ...screen,
+    nowPlayingType: "Video",
+  }).key, "unknown");
+
+  assert.equal(getPlaybackBadge({
+    ...screen,
+    nowPlayingType: "",
+  }).key, "unknown");
 });

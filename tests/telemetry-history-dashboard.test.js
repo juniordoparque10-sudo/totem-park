@@ -47,6 +47,8 @@ test("heartbeats do not change the historical query identity", async () => {
 
 test("dashboard keeps historical content stable while live snapshots change", () => {
   assert.match(dashboard, /const historicalQueryKey = useMemo/);
-  assert.match(dashboard, /\[historicalQuery\]/);
+  assert.match(dashboard, /\[historicalQuery,\s*historicalQueryKey,\s*historyScopeReady\]/);
+  assert.match(dashboard, /JSON\.parse\(historicalQueryKey\)/);
+  assert.match(dashboard, /completedHistoryKey\.current === historicalQueryKey/);
   assert.doesNotMatch(dashboard, /setHistoryState\(\(current\) => \(\{ \.\.\.current, status:"loading" \}\)\)/);
 });

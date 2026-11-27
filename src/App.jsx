@@ -1,3 +1,4 @@
+import { showClientEmailDialog } from "./client-email-dialog";
 import { createPortalSubscriptionPool } from "./portal-subscription-pool.js";
 import { readPortalCollectionOnce } from "./portal-one-shot-snapshot.js";
 import { subscribeWhileVisible } from "./portal-visible-snapshot.js";
@@ -17,6 +18,7 @@ import {
   confirmOrphanAuthRemoval,
   confirmPermanentClientDeletion,
   createFinancialClient,
+  updateClientEmail,
   previewOrphanAuthRemoval,
   previewPermanentClientDeletion,
   updateFinancialContract,
@@ -4657,7 +4659,7 @@ function LoginPage() {
     const email = form.email.trim().toLowerCase();
 
     if (!email || !form.password) {
-      alert("Preencha e-mail e senha.");
+      void showClientEmailDialog({ type: "info", title: "Dados obrigatórios", message: "Preencha seu e-mail e sua senha para continuar." });
       return;
     }
 
@@ -4665,7 +4667,7 @@ function LoginPage() {
       await signInWithEmailAndPassword(auth, email, form.password);
     } catch (error) {
       console.log(error);
-      alert("Não foi possível entrar. Confira seus dados ou fale com nossa equipe.");
+      void showClientEmailDialog({ type: "error", title: "Não foi possível entrar", message: "Confira seu e-mail e sua senha ou fale com nossa equipe." });
     }
   }
 
@@ -6320,8 +6322,8 @@ function ClientsPage({ onOpenClient }) {
         return;
       }
     }
-    setEditingClient(client);
-    setForm({
+
+    const initialForm = {
       name: client.name || "",
       email: client.email || "",
       password: "",
@@ -6355,7 +6357,12 @@ function ClientsPage({ onOpenClient }) {
       logoFile: null,
       logoPreview: client.logoUrl || "",
       logoUrl: client.logoUrl || "",
+    };
+    setEditingClient({
+      ...client,
+      __initialEditForm: { ...initialForm }
     });
+    setForm(initialForm);
     setShowCreateModal(true);
   }
 
@@ -6418,6 +6425,9 @@ function ClientsPage({ onOpenClient }) {
   }
 
   async function handleSaveClient() {
+    if (savingClient) return;
+
+    let emailChanged = false;
     if (!form.name.trim()) {
       alert("Informe o nome do cliente.");
       return;
@@ -6481,23 +6491,271 @@ function ClientsPage({ onOpenClient }) {
       };
 
       if (editingClient) {
+        const oldEmail = String(editingClient.email || "").trim().toLowerCase();
+        const newEmail = String(form.email || "").trim().toLowerCase();
+
+        const initialForm = editingClient.__initialEditForm;
+
+        if (!initialForm) {
+          await showClientEmailDialog({
+            type: "info",
+            title: "Reabra o cadastro",
+            message: "Atualize os dados do cliente antes de salvar."
+          });
+          return;
+        }
+
+        const changedFields = Object.keys(initialForm).filter(key =>
+          !["email", "password", "logoFile", "logoPreview",
+            "logoUrl", "financialAmountCustomized",
+            "onboardingIdempotencyKey"].includes(key) &&
+          !Object.is(initialForm[key], form[key])
+        );
+
+        const hasOtherChanges =
+          changedFields.length > 0 || Boolean(form.logoFile);
+
+        if (oldEmail !== newEmail) {
+          if (import.meta.env.VITE_CLIENT_EMAIL_ENABLED !== "true") {
+            await showClientEmailDialog({ type: "info", title: "Funcionalidade indisponível", message: "A alteração de e-mail ainda está restrita ao ambiente de homologação." });
+            return;
+          }
+
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+            await showClientEmailDialog({ type: "error", title: "E-mail inválido", message: "Informe um endereço de e-mail válido." });
+            return;
+          }
+
+          const storageKey = `totem-email-operation:${editingClient.id}`;
+          let operation;
+
+          try {
+            operation = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+          } catch {
+            operation = null;
+          }
+
+          if (operation &&
+              (operation.oldEmail !== oldEmail ||
+               operation.newEmail !== newEmail)) {
+
+            const accepted = await showClientEmailDialog({
+              type: "confirm",
+              title: "Conferir tentativa anterior",
+              message: "O destino anterior era " +
+                String(operation.newEmail || "") +
+                ". O servidor vai verificar se uma nova tentativa pode ser realizada.",
+              oldEmail,
+              newEmail
+            });
+
+            if (!accepted) return;
+
+            operation = null;
+          }
+
+          if (!operation) {
+            if (!(await showClientEmailDialog({
+              type: "confirm",
+              title: "Alterar e-mail de acesso",
+              message: "A senha atual será preservada. Confirme o novo endereço.",
+              oldEmail,
+              newEmail
+            }))) return;
+
+            operation = {
+              oldEmail,
+              newEmail,
+              idempotencyKey: crypto.randomUUID()
+            };
+
+            try {
+              sessionStorage.setItem(storageKey, JSON.stringify(operation));
+            } catch {
+              // Server-side recovery remains available.
+            }
+          }
+
+          try {
+            const result = await updateClientEmail({
+              clientId: editingClient.id,
+              ...operation
+            });
+
+            if (result.status !== "completed") {
+              throw new Error("email-reconciliation-required");
+            }
+
+            emailChanged = true;
+            try {
+              sessionStorage.removeItem(storageKey);
+            } catch {
+              // Preserve the server-confirmed result.
+            }
+
+            setEditingClient(current => current ? {
+              ...current,
+              email: newEmail,
+              __initialEditForm: {
+                ...current.__initialEditForm,
+                email: newEmail
+              }
+            } : current);
+
+          } catch (emailError) {
+            const message = String(emailError?.message || "");
+
+            if (emailError.code === "functions/already-exists" ||
+                message.includes("auth-email-already-in-use")) {
+              try {
+              sessionStorage.removeItem(storageKey);
+            } catch {
+              // Preserve the server-confirmed result.
+            }
+              await showClientEmailDialog({
+                type: "error",
+                title: "E-mail indisponível",
+                message: "Este endereço já pertence a outra conta. Informe outro e-mail."
+              });
+            } else {
+              await showClientEmailDialog({
+                type: "error",
+                title: "Alteração não confirmada",
+                message: "Retome a mesma operação ou solicite uma verificação administrativa."
+              });
+            }
+
+            return;
+          }
+        }
+
+        if (!hasOtherChanges) {
+          closeClientModal();
+
+          await showClientEmailDialog({
+            type: emailChanged ? "success" : "info",
+            title: emailChanged
+              ? "E-mail atualizado!"
+              : "Nenhuma alteração",
+            message: emailChanged
+              ? "O endereço de acesso foi alterado. A senha permanece a mesma."
+              : "Não existem outros dados modificados.",
+            newEmail: emailChanged ? newEmail : undefined
+          });
+
+          return;
+        }
+
         let logoUrl = form.logoUrl || editingClient.logoUrl || "";
 
         if (form.logoFile) {
           logoUrl = await uploadClientLogo(editingClient.id, form.logoFile);
         }
 
-        if (isFinancialModelActive(editingClient)) {
-          const profile = { ...clientData };
+        const contractFields = new Set([
+          "plan",
+          "billing",
+          "startDate",
+          "dueDate",
+          "contractEndDate",
+          "billingAnchorDay",
+          "financialAmount",
+          "status"
+        ]);
+
+        const hasContractChanges = changedFields.some(
+          field => contractFields.has(field)
+        );
+
+        if (isFinancialModelActive(editingClient) && hasContractChanges) {
+          const profile = {};
+
+          const profileFields = {
+            name: ["name"],
+            screensLimit: ["screensLimit"],
+            storageLimitGb: ["storageLimitBytes"],
+            maxVideoSizeMb: ["maxVideoSizeBytes"],
+            maxImageSizeMb: ["maxImageSizeBytes"],
+            status: ["status"],
+            premiumTemplatesEnabled: ["premiumTemplatesEnabled"],
+            marketingEnabled: ["marketingEnabled"],
+            setupEnabled: ["setupEnabled", "setupStatus", "setupPaidStatus"],
+            setupStatus: ["setupStatus"],
+            setupFee: ["setupFee"],
+            setupPaidStatus: ["setupPaidStatus"],
+            setupPaidAt: ["setupPaidAt"],
+            setupMethod: ["setupMethod"],
+            setupStartDate: ["setupStartDate"],
+            setupCompletedAt: ["setupCompletedAt"],
+            setupNotes: ["setupNotes"],
+            demoWatermarkEnabled: ["demoWatermarkEnabled"],
+            demoTickerEnabled: ["demoTickerEnabled"],
+            demoTickerText: ["demoTickerText"]
+          };
+
+          for (const field of changedFields) {
+            for (const key of profileFields[field] || []) {
+              profile[key] = clientData[key];
+            }
+          }
           ["updatedAt", "email", "plan", "billing", "startDate", "dueDate"].forEach((key) => delete profile[key]);
           await updateFinancialContract({ clientId: editingClient.id, startDate: form.startDate, endDate: form.contractEndDate, billingAnchorDay: Number(form.billingAnchorDay), billingPeriod: form.billing === "Anual" ? "annual" : "monthly", planKey: String(form.plan).toLowerCase(), planName: form.plan, amountCents: Math.round(Number(String(form.financialAmount).replace(",", ".")) * 100), profile, idempotencyKey: `contract-update-${editingClient.id}-${Date.now()}` });
           if (logoUrl !== (editingClient.logoUrl || "")) await updateDoc(doc(db, "clients", editingClient.id), { logoUrl, updatedAt: serverTimestamp() });
         } else {
-          await updateDoc(doc(db, "clients", editingClient.id), { ...clientData, logoUrl });
+          const fieldMap = {
+            name: ["name"],
+            plan: ["plan"],
+            billing: ["billing"],
+            startDate: ["startDate"],
+            dueDate: ["dueDate"],
+            screensLimit: ["screensLimit"],
+            storageLimitGb: ["storageLimitBytes"],
+            maxVideoSizeMb: ["maxVideoSizeBytes"],
+            maxImageSizeMb: ["maxImageSizeBytes"],
+            status: ["status"],
+            premiumTemplatesEnabled: ["premiumTemplatesEnabled"],
+            marketingEnabled: ["marketingEnabled"],
+            setupEnabled: ["setupEnabled", "setupStatus", "setupPaidStatus"],
+            setupStatus: ["setupStatus"],
+            setupFee: ["setupFee"],
+            setupPaidStatus: ["setupPaidStatus"],
+            setupPaidAt: ["setupPaidAt"],
+            setupMethod: ["setupMethod"],
+            setupStartDate: ["setupStartDate"],
+            setupCompletedAt: ["setupCompletedAt"],
+            setupNotes: ["setupNotes"],
+            demoWatermarkEnabled: ["demoWatermarkEnabled"],
+            demoTickerEnabled: ["demoTickerEnabled"],
+            demoTickerText: ["demoTickerText"]
+          };
+
+          const patch = {};
+
+          for (const field of changedFields) {
+            for (const key of fieldMap[field] || []) {
+              patch[key] = clientData[key];
+            }
+          }
+
+          if (form.logoFile) patch.logoUrl = logoUrl;
+
+          if (Object.keys(patch).length) {
+            await updateDoc(
+              doc(db, "clients", editingClient.id),
+              { ...patch, updatedAt: serverTimestamp() }
+            );
+          }
         }
 
         closeClientModal();
-        alert("Cliente atualizado com sucesso!");
+        await showClientEmailDialog({
+          type: "success",
+          title: "Cliente atualizado!",
+          message: emailChanged
+            ? "O e-mail e os demais dados foram salvos. A senha permanece a mesma."
+            : "As alterações do cadastro foram salvas.",
+          newEmail: emailChanged ? newEmail : undefined
+        });
       } else {
         const billingPeriod = form.billing === "Anual" ? "annual" : "monthly";
         const suggestions = buildClassificationSuggestions({ client: { plan: form.plan }, startDate: form.startDate, billingPeriod, billingAnchorDay: Number(form.billingAnchorDay) });
@@ -6522,6 +6780,16 @@ function ClientsPage({ onOpenClient }) {
     } catch (error) {
       console.log(error);
       const errorMessage = String(error?.message || "");
+
+      if (emailChanged) {
+        await showClientEmailDialog({
+          type: "error",
+          title: "Salvamento parcial",
+          message: "O e-mail foi atualizado. O sistema não confirmou o salvamento de todos os outros dados. Confira o cadastro antes de tentar novamente."
+        });
+
+        return;
+      }
 
       if (error.code === "auth/email-already-in-use" || errorMessage.includes("auth-email-already-in-use")) {
         alert("Este e-mail já possui um login sem vínculo recuperável confirmado. Nenhum cliente foi reassociado; confira a identidade antes de tentar novamente.");
@@ -6928,7 +7196,7 @@ function ClientsPage({ onOpenClient }) {
                     type="email"
                     value={form.email}
                     placeholder="cliente@email.com"
-                    disabled={Boolean(editingClient)}
+                    disabled={savingClient}
                     onChange={(e) => setForm({ ...form, email: e.target.value })}
                   />
                 </div>

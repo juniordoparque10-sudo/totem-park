@@ -12,7 +12,7 @@ import {
   persistentMultipleTabManager,
 } from "firebase/firestore";
 
-import { getStorage } from "firebase/storage";
+import { getStorage, connectStorageEmulator } from "firebase/storage";
 import { connectFunctionsEmulator, getFunctions } from "firebase/functions";
 
 const useFirebaseEmulators = import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true";
@@ -21,7 +21,7 @@ const firebaseConfig = {
   apiKey: "AIzaSyBk775KTH959oIIEqnWiJRFW7Fo-1AX5AY",
   authDomain: "totem-park.firebaseapp.com",
   projectId: useFirebaseEmulators ? "demo-totem-billing-ux" : "totem-park",
-  storageBucket: "totem-park.firebasestorage.app",
+  storageBucket: useFirebaseEmulators ? "demo-totem-billing-ux.appspot.com" : "totem-park.firebasestorage.app",
   messagingSenderId: "442546117681",
   appId: "1:442546117681:web:10106346df8cd91d198910",
 };
@@ -48,6 +48,7 @@ export const db = initializeFirestore(app, {
 });
 if (useFirebaseEmulators) connectFirestoreEmulator(db, "127.0.0.1", 8189);
 export const storage = getStorage(app);
+if (useFirebaseEmulators) connectStorageEmulator(storage, "127.0.0.1", 9199);
 export const functions = getFunctions(app, "us-central1");
 if (useFirebaseEmulators) connectFunctionsEmulator(functions, "127.0.0.1", 5002);
 

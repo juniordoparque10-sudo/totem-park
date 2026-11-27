@@ -136,27 +136,23 @@ export function getPlaybackPresentation(screen = {}) {
     Boolean(basicReportedVersion(screen));
 
   const rawType = String(
-    basic
-      ? (
-          basicValid
-            ? (
-                screen.nowPlayingType ||
-                (
-                  String(screen.telemetry?.playback?.activeType || "")
-                    .toUpperCase().includes("TEMPLATE")
-                    ? screen.telemetry.playback.activeType
-                    : ""
-                )
-              )
-            : ""
-        )
-      : (
-          screen.nowPlayingType ||
-          screen.currentItemType ||
-          screen.telemetry?.current?.currentItemType ||
-          ""
-        )
-  ).toUpperCase();
+    screen.nowPlayingType ||
+    (
+      basic
+        ? (
+            basicValid &&
+            String(screen.telemetry?.playback?.activeType || "")
+              .toUpperCase().includes("TEMPLATE")
+              ? screen.telemetry.playback.activeType
+              : ""
+          )
+        : (
+            screen.currentItemType ||
+            screen.telemetry?.current?.currentItemType ||
+            ""
+          )
+    )
+  ).trim().toUpperCase();
 
   const reported = getReportedSourceGroup(screen);
 

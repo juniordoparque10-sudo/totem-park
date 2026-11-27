@@ -1,4 +1,4 @@
-import { collection, documentId, getDocs, query, where } from "firebase/firestore";
+import { collection, doc, documentId, getDocFromServer, getDocs, query, where } from "firebase/firestore";
 import { aggregateHistoricalDaily, classifyHistoryReadError, normalizeHistoricalDaily } from "./telemetry-history-dashboard";
 
 export async function readTelemetryHistory(database, screens, range) {
@@ -57,4 +57,78 @@ export async function readTelemetryActivityHistory(database, screens, range) {
     }
   }));
   return { reads, estimatedReads:reads.reduce((sum, item) => sum + item.events.length + item.sessions.length, 0) };
+}
+
+
+// RC3: timeline read on demand, without session collection reads.
+export async function readTelemetryTimeline(database, screens, range) {
+  const reads = await Promise.all((screens || []).map(async (screen) => {
+    const eventsRef = collection(
+      database, "clients", screen.clientId,
+      "screens", screen.id, "telemetryEvents"
+    );
+
+    const archiveRef = doc(
+      database, "clients", screen.clientId,
+      "screens", screen.id,
+      "telemetryMigrationArchives",
+      "schema4-before-build26"
+    );
+
+    const [remote, archive] = await Promise.allSettled([
+      getDocs(query(
+        eventsRef,
+        where("atMs", ">=", range.startMs),
+        where("atMs", "<=", range.endMs)
+      )),
+      getDocFromServer(archiveRef)
+    ]);
+
+    const errors = [];
+    let events = [];
+    let archivedEvents = [];
+
+    if (remote.status === "fulfilled") {
+      events = remote.value.docs.map((item) => ({
+        ...item.data(), id:item.id
+      }));
+    } else {
+      errors.push({
+        source:"events",
+        kind:classifyHistoryReadError(remote.reason)
+      });
+    }
+
+    if (archive.status === "fulfilled") {
+      if (archive.value.exists()) {
+        const payload = archive.value.data();
+
+        if (
+          payload.clientId === screen.clientId &&
+          payload.screenId === screen.id &&
+          Number(payload.sourceSchema) === 4
+        ) {
+          const raw = payload.telemetry?.activity?.events;
+          archivedEvents = Array.isArray(raw) ? raw : [];
+        } else {
+          errors.push({ source:"archive", kind:"identity-mismatch" });
+        }
+      }
+    } else {
+      errors.push({
+        source:"archive",
+        kind:classifyHistoryReadError(archive.reason)
+      });
+    }
+
+    return {
+      clientId:screen.clientId,
+      screenId:screen.id,
+      events,
+      archivedEvents,
+      errors
+    };
+  }));
+
+  return { reads };
 }

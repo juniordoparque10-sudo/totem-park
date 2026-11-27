@@ -1481,3 +1481,266 @@ body {
 
   .editor-toggle-button { width: 100%; }
 }
+
+
+/* PORTAL RC3 - compact telemetry table only */
+
+.telemetry-table-v2 .telemetry-origin-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge {
+  border: 0;
+  box-shadow: none;
+  border-radius: 999px;
+  padding: 7px 12px;
+  min-height: 30px;
+  height: auto;
+  margin: 0 auto;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge.local {
+  color: #5ceab0;
+  background: rgba(16, 185, 129, .12);
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge.internet {
+  color: #fca5a5;
+  background: rgba(244, 63, 94, .10);
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge.template {
+  color: #67d7f8;
+  background: rgba(6, 182, 212, .12);
+}
+
+.telemetry-table-v2 .telemetry-origin-cell small {
+  margin: 0;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.telemetry-table-v2 > button {
+  padding-top: 12px;
+  padding-bottom: 12px;
+  min-height: 76px;
+}
+
+.telemetry-table-v2 > button > span {
+  line-height: 1.25;
+}
+
+.telemetry-table-v2 > button small {
+  line-height: 1.2;
+}
+
+.telemetry-table-v2 > button > span:nth-child(6) {
+  font-size: .76rem;
+}
+
+@media (max-width: 1100px) {
+  .telemetry-table-v2 .telemetry-origin-cell .origin-badge {
+    padding: 5px 8px;
+    min-height: 26px;
+  }
+}
+
+
+/* PORTAL RC3 - telemetry badge containment */
+
+.telemetry-table-v2 > button > .telemetry-origin-cell {
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge {
+  display: inline-flex;
+  width: max-content;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 9px;
+  gap: 5px;
+  white-space: normal;
+  box-sizing: border-box;
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge::before {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+}
+
+.telemetry-table-v2 .telemetry-origin-cell .origin-badge::after {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: normal;
+  text-align: center;
+  font-size: .65rem;
+  line-height: 1.2;
+}
+
+.telemetry-history-summary > .telemetry-state {
+  box-sizing: border-box;
+  min-height: 116px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+@media (max-width: 1100px) {
+  .telemetry-table-v2 .telemetry-origin-cell .origin-badge {
+    padding: 5px 6px;
+    gap: 3px;
+  }
+}
+
+/* Client email dialogs - isolated portal styling */
+
+.client-email-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 9, 18, .76);
+  backdrop-filter: blur(5px);
+}
+
+.client-email-dialog {
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  padding: 24px;
+  border-radius: 18px;
+  border: 1px solid var(--border-default, #2b3749);
+  box-shadow: var(--shadow-modal);
+}
+
+.client-email-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin-bottom: 16px;
+}
+
+.client-email-dialog-header h3 {
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 700;
+  margin: 0;
+}
+
+.client-email-dialog-icon {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: rgba(115, 87, 245, .17);
+  color: #a99aff;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.client-email-dialog-icon.success {
+  color: #4ade80;
+  background: rgba(34, 197, 94, .13);
+}
+
+.client-email-dialog-icon.error {
+  color: #f87171;
+  background: rgba(239, 68, 68, .12);
+}
+
+.client-email-dialog-message {
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0 0 18px;
+  opacity: .85;
+  white-space: pre-line;
+}
+
+.client-email-dialog-addresses {
+  padding: 15px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default, #2b3749);
+  background: rgba(127, 127, 127, .05);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.client-email-dialog-addresses small {
+  opacity: .65;
+  font-size: 11px;
+}
+
+.client-email-dialog-addresses strong {
+  color: #9180f7;
+  font-weight: 600;
+}
+
+.client-email-dialog-arrow {
+  opacity: .6;
+  font-size: 18px;
+}
+
+.client-email-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 17px;
+  border-top: 1px solid var(--border-default, #2b3749);
+}
+
+.client-email-dialog-actions button {
+  min-height: 42px;
+  padding: 10px 17px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.client-email-dialog-primary {
+  color: #fff !important;
+  background: #7157f5 !important;
+  border: 1px solid #7157f5 !important;
+}
+
+.client-email-dialog-primary:hover {
+  background: #6248e8 !important;
+}
+
+.client-email-dialog-actions button:focus-visible {
+  outline: 2px solid #9180f7;
+  outline-offset: 3px;
+}
+
+@media (max-width: 480px) {
+  .client-email-dialog {
+    padding: 18px;
+  }
+
+  .client-email-dialog-actions button {
+    flex: 1;
+  }
+}

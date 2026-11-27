@@ -120,7 +120,7 @@ async function isMaster(request) {
 }
 
 Object.assign(exports, require("./billing/callables").createBillingCallables({
-  onCall, HttpsError, db, FieldValue, FieldPath, isMaster, previewSecret: billingPreviewSecret,
+  onCall, HttpsError, db, FieldValue, FieldPath, isMaster, previewSecret: billingPreviewSecret, authAdmin: require("firebase-admin/auth").getAuth(),
 }));
 
 exports.processBillingCycle = onSchedule({ schedule: "every 6 hours", timeZone: "America/Sao_Paulo", timeoutSeconds: 300 }, async () => {
@@ -497,3 +497,14 @@ exports.getSportsV2Snapshot = onCall({ timeoutSeconds: 30, memory: "256MiB" }, a
     throw new HttpsError("unavailable", "Sports data is temporarily unavailable.");
   }
 });
+
+
+exports.updateClientEmail =
+  require("./client-email").createClientEmailCallable({
+    onCall,
+    HttpsError,
+    db,
+    authAdmin: require("firebase-admin/auth").getAuth(),
+    FieldValue,
+    isMaster
+  });

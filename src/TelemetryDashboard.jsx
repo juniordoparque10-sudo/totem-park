@@ -10,9 +10,9 @@ import { compareTelemetryScreens, createPortalScreenOrderTracker, formatRelative
 import { bindingForScreen, linkedAtForScreen, measured } from "./telemetry-v1";
 import { aggregateCurrentPlaybackOrigins, aggregateSchema4Traffic, formatSessionStartedAt, getCacheFailureDiagnostic, getCurrentSourceGroup, getPlaybackBadge, getPlaybackPresentation, getTelemetryCardData, isCurrentTelemetryScreen, reportedAppVersion } from "./telemetry-card-data";
 import { renderTelemetryPdfReport } from "./telemetry-pdf-report";
-import { buildTelemetryActivityPeriods, normalizeTelemetryActivityEvents, summarizeTelemetryActivity } from "./telemetry-activity-history";
+import { buildTelemetryActivityPeriods, normalizeTelemetryActivityEvents, summarizeTelemetryActivity, mergeTelemetryActivityEvents } from "./telemetry-activity-history";
 import { historicalDateRange } from "./telemetry-history-dashboard";
-import { readTelemetryActivityHistory, readTelemetryHistory } from "./telemetry-history-reader";
+import { readTelemetryTimeline, readTelemetryHistory } from "./telemetry-history-reader";
 import { telemetryHistoryQueryKey } from "./telemetry-history-query";
 import { formatBytes } from "./format-bytes";
 import totemLogo from "./assets/logo.png";
@@ -79,8 +79,29 @@ const activityRangeFor = (dateValue, periodValue) => {
   if (periodValue === "month") end.setMonth(end.getMonth() + 1);
   return { startMs: start.getTime(), endMs: end.getTime() };
 };
-const activityStateLabel = (state) => ({ ACTIVE:"Ativa", RECOVERED:"Ativa", OFFLINE:"Desligada", INTERRUPTED:"Desligada", ATTENTION:"Atenção", IDLE:"Atenção" }[state] || state);
-const activityTone = (state) => ["ACTIVE", "RECOVERED"].includes(state) ? "active" : ["OFFLINE", "INTERRUPTED"].includes(state) ? "offline" : "attention";
+const activityStateLabel = (state) => ({
+  ONLINE:"Online",
+  ACTIVE:"Em reprodu\u00e7\u00e3o",
+  RECOVERED:"Reprodu\u00e7\u00e3o recuperada",
+  OFFLINE:"Offline",
+  INTERRUPTED:"Interrompida",
+  ATTENTION:"Aten\u00e7\u00e3o",
+  IDLE:"Sem reprodu\u00e7\u00e3o"
+}[state] || state);
+
+const activityTone = (state) =>
+  ["ACTIVE", "RECOVERED", "ONLINE"].includes(state)
+    ? "active"
+    : ["OFFLINE", "INTERRUPTED"].includes(state)
+      ? "offline"
+      : state === "IDLE"
+        ? "idle"
+        : "attention";
+
+const activityDomainLabel = (domain) =>
+  domain === "connection"
+    ? "Conex\u00e3o"
+    : "Reprodu\u00e7\u00e3o";
 
 function MetricCard({ icon, title, value, detail, tone = "blue" }) {
   return <article className={`telemetry-metric-card tone-${tone}`}><div className="telemetry-metric-icon">{icon}</div><div><span>{title}</span><strong>{value}</strong><small>{detail}</small></div></article>;
@@ -120,6 +141,10 @@ export default function TelemetryDashboard({ focusScreen }) {
   const [customEnd, setCustomEnd] = useState(() => isoDate(Date.now()));
   const [historyState, setHistoryState] = useState({ status:"loading", rows:[], totals:{}, missingDateKeys:[], errors:[], estimatedReads:0 });
   const [activityHistory, setActivityHistory] = useState({ reads:[] });
+  const completedActivityKey = useRef(null);
+  const [activityLoadState, setActivityLoadState] = useState({
+    key:null, status:"idle"
+  });
   const [clientId, setClientId] = useState("all");
   const monitoringPoolRef = useRef(null);
   const monitoringClientsRef = useRef([]);
@@ -318,46 +343,94 @@ export default function TelemetryDashboard({ focusScreen }) {
   });
 
   useEffect(() => {
+    if (!activityExpanded) return undefined;
+
     const selectedScreens = activityScreens.filter(
-      (item) =>
-        activityScreenId === "all" ||
+      (item) => activityScreenId === "all" ||
         item.id === activityScreenId
     );
 
+    if (!selectedScreens.length) return undefined;
+
     const monitoring = createPortalMonitoring({
       subscribe({ isCurrent }) {
-        if (isCurrent()) {
-          setActivityHistory({ reads: [] });
+        if (completedActivityKey.current === activityStableQueryKey) {
+          return () => {};
         }
 
-        readTelemetryActivityHistory(          db,
-          selectedScreens,
-          activityRange
-        ).then((result) => {
-          if (isCurrent()) setActivityHistory(result);
-        }).catch((error) => {
-          if (isCurrent()) {
-            console.warn(
-              "Erro ao consultar historico de atividade:",
-              error
-            );
-          }
+        completedActivityKey.current = null;
+
+        setActivityLoadState({
+          key:activityStableQueryKey, status:"loading"
         });
-      },
+
+        readTelemetryTimeline(db, selectedScreens, activityRange)
+          .then((result) => {
+            if (!isCurrent()) return;
+
+            setActivityHistory({
+              ...result, key:activityStableQueryKey
+            });
+
+            const partial = result.reads.some(
+              (item) => item.errors?.length
+            );
+
+            if (!partial) {
+              completedActivityKey.current = activityStableQueryKey;
+            }
+
+            setActivityLoadState({
+              key:activityStableQueryKey,
+              status:partial ? "partial" : "ready"
+            });
+          })
+          .catch(() => {
+            if (!isCurrent()) return;
+
+            setActivityLoadState({
+              key:activityStableQueryKey, status:"error"
+            });
+          });
+
+        return () => {};
+      }
     });
 
     return () => monitoring.dispose();
-  }, [activityStableQueryKey]);
+  }, [activityExpanded, activityStableQueryKey]);
+
   const activityPeriods = useMemo(() => activityScreens
-    .filter((item) => activityScreenId === "all" || item.id === activityScreenId)
+    .filter((item) => activityScreenId === "all" ||
+      item.id === activityScreenId)
     .flatMap((item) => {
-      const remote = activityHistory.reads.find((entry) => entry.clientId === item.clientId && entry.screenId === item.id)?.events || [];
-      const events = remote.length
-        ? normalizeTelemetryActivityEvents({ id:item.id, telemetry:{ activity:{ events:remote } } }, activityRange)
+      const remote = activityHistory.key === activityStableQueryKey
+        ? activityHistory.reads.find((entry) =>
+            entry.clientId === item.clientId &&
+            entry.screenId === item.id)
+        : null;
+
+      const events = remote
+        ? mergeTelemetryActivityEvents(
+            item,
+            remote.events,
+            remote.archivedEvents,
+            activityRange
+          )
         : normalizeTelemetryActivityEvents(item, activityRange);
+
       return buildTelemetryActivityPeriods(events, activityRange);
     })
-    .sort((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id)), [activityScreens, activityScreenId, activityRange, activityHistory]);
+    .sort((left, right) =>
+      left.startMs - right.startMs ||
+      left.id.localeCompare(right.id)
+    ), [
+      activityScreens,
+      activityScreenId,
+      activityRange,
+      activityHistory,
+      activityStableQueryKey
+    ]);
   const activitySummary = useMemo(() => summarizeTelemetryActivity(activityPeriods), [activityPeriods]);
   const selected = enriched.find((item) => `${item.clientId}/${item.id}` === selectedKey);
   const versions = useMemo(() => [...new Set(enriched.map(appVersion).filter((item) => item !== EMPTY))].sort(), [enriched]);
@@ -372,10 +445,23 @@ export default function TelemetryDashboard({ focusScreen }) {
     (clientId === "all" || item.clientId === clientId) && (screenId === "all" || item.id === screenId)), [screens, clientId, screenId]);
   const historicalQueryKey = useMemo(() => telemetryHistoryQueryKey(historicalScreens, historicalRange), [historicalScreens, historicalRange]);
   const historicalQuery = useMemo(() => JSON.parse(historicalQueryKey), [historicalQueryKey]);
+  const completedHistoryKey = useRef(null);
+
+  const historyScopeReady = historicalQuery.screens.length > 0 && !loading;
   useEffect(() => {
+    if (!historyScopeReady) return undefined;
+
     const monitoring = createPortalMonitoring({
       subscribe({ isCurrent }) {
+
+        // Keep a completed result when the tab becomes visible again.
+        // The same mounted scope does not need another daily query.
+        if (completedHistoryKey.current === historicalQueryKey) {
+          return () => {};
+        }
+
         if (isCurrent()) {
+          completedHistoryKey.current = null;
           setHistoryState({
             status: "loading",
             rows: [],
@@ -386,11 +472,16 @@ export default function TelemetryDashboard({ focusScreen }) {
           });
         }
 
-        readTelemetryHistory(          db,
+        readTelemetryHistory(
+          db,
           historicalQuery.screens,
           historicalQuery.range
         ).then((result) => {
           if (!isCurrent()) return;
+
+          if (!result.permissionDenied) {
+            completedHistoryKey.current = historicalQueryKey;
+          }
 
           setHistoryState({
             ...result,
@@ -412,11 +503,14 @@ export default function TelemetryDashboard({ focusScreen }) {
             estimatedReads: 0,
           });
         });
+
+        return () => {};
       },
     });
 
     return () => monitoring.dispose();
-  }, [historicalQuery]);
+  }, [historicalQuery, historicalQueryKey, historyScopeReady]);
+
   const metrics = useMemo(() => aggregateSchema4Traffic(filtered), [filtered]);
   const cacheFailureSummary = useMemo(() => {
     const measuredDiagnostics = filtered.filter(isCurrentTelemetryScreen).map(getCacheFailureDiagnostic).filter((item) => item.instrumented);
@@ -512,17 +606,27 @@ export default function TelemetryDashboard({ focusScreen }) {
         <label><span>Período</span><select value={activityPeriod} onChange={(event) => setActivityPeriod(event.target.value)}><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label>
         <label><span>Data</span><input type="date" value={activityDate} onChange={(event) => setActivityDate(event.target.value)} /></label>
       </div>
+      {activityExpanded &&
+        activityLoadState.key === activityStableQueryKey &&
+        activityLoadState.status === "loading" &&
+        <p role="status">Carregando histórico de atividades...</p>}
+      {activityExpanded &&
+        activityLoadState.key === activityStableQueryKey &&
+        ["partial", "error"].includes(activityLoadState.status) &&
+        <p role="status" className="telemetry-history-gaps">
+          Consulta incompleta. Alguns registros podem estar indisponíveis.
+        </p>}
       <div className="telemetry-v2-activity-summary"><article><span>Reprodução comprovada</span><strong>{activityPeriods.length ? fmtDuration(activitySummary.totalActiveMs) : EMPTY}</strong></article><article><span>Tempo online comprovado</span><strong>{activitySummary.onlinePeriods ? fmtDuration(activitySummary.totalOnlineMs) : EMPTY}</strong></article><article><span>Tempo offline comprovado</span><strong>{activitySummary.offlinePeriods ? fmtDuration(activitySummary.totalOfflineMs) : EMPTY}</strong></article><article><span>Última interrupção</span><strong>{activitySummary.lastDeactivationAtMs ? new Date(activitySummary.lastDeactivationAtMs).toLocaleTimeString("pt-BR", { hour:"2-digit", minute:"2-digit" }) : EMPTY}</strong></article></div>
       {!activityPeriods.length ? <div className="telemetry-v2-activity-empty"><Activity /><strong>Aguardando dados da Telemetria V2-A</strong><span>O histórico será exibido quando existirem eventos reais e fechados no período selecionado.</span></div> : activityExpanded && <div className="telemetry-v2-activity-details">
-        <div className="telemetry-v2-activity-legend"><span><i className="active" />Ativa</span><span><i className="offline" />Desligada</span><span><i className="attention" />Atenção</span></div>
-        <div className="telemetry-v2-activity-timeline-scroll"><div className="telemetry-v2-activity-timeline">{activityPeriods.map((item) => <i key={item.id} className={activityTone(item.state)} style={{ width:`${Math.max(1.5, item.durationMs * 100 / Math.max(1, activityRange.endMs - activityRange.startMs))}%` }} title={`${activityStateLabel(item.state)} · ${fmtDuration(item.durationMs)}`} />)}</div></div>
+        <div className="telemetry-v2-activity-legend"><span><i className="active" />Online / Ativa</span><span><i className="offline" />Offline / Interrompida</span><span><i className="idle" />Sem reprodução</span><span><i className="attention" />Atenção</span></div>
+        <div className="telemetry-v2-activity-timeline-scroll"><div className="telemetry-v2-activity-timeline">{activityPeriods.map((item) => <i key={item.id} className={activityTone(item.state)} style={{ width:`${Math.max(1.5, item.durationMs * 100 / Math.max(1, activityRange.endMs - activityRange.startMs))}%` }} title={`${activityDomainLabel(item.domain)}: ${activityStateLabel(item.state)} · ${fmtDuration(item.durationMs)}`} />)}</div></div>
         <div className="telemetry-v2-activity-detail-grid"><article><span>Tempo ligado</span><strong>{fmtDuration(activitySummary.totalActiveMs)}</strong><small>{activitySummary.activePeriods} período(s)</small></article><article><span>Tempo desligado</span><strong>{fmtDuration(activitySummary.totalOfflineMs)}</strong><small>{activitySummary.offlinePeriods} período(s)</small></article><article><span>Primeira ativação</span><strong>{activitySummary.firstActivationAtMs ? new Date(activitySummary.firstActivationAtMs).toLocaleTimeString("pt-BR", { hour:"2-digit", minute:"2-digit" }) : EMPTY}</strong></article><article><span>Última desativação</span><strong>{activitySummary.lastDeactivationAtMs ? new Date(activitySummary.lastDeactivationAtMs).toLocaleTimeString("pt-BR", { hour:"2-digit", minute:"2-digit" }) : EMPTY}</strong></article></div>
-        <div className="telemetry-v2-activity-table"><div className="head"><span>Início</span><span>Fim</span><span>Duração</span><span>Status</span></div>{activityPeriods.map((item) => <div key={item.id}><span>{new Date(item.startMs).toLocaleString("pt-BR")}</span><span>{new Date(item.endMs).toLocaleString("pt-BR")}</span><span>{fmtDuration(item.durationMs)}</span><span><i className={activityTone(item.state)} />{activityStateLabel(item.state)}</span></div>)}</div>
+        <div className="telemetry-v2-activity-table"><div className="head"><span>Início</span><span>Fim</span><span>Duração</span><span>Status</span></div>{activityPeriods.map((item) => <div key={item.id}><span>{new Date(item.startMs).toLocaleString("pt-BR")}</span><span>{new Date(item.endMs).toLocaleString("pt-BR")}</span><span>{fmtDuration(item.durationMs)}</span><span><i className={activityTone(item.state)} />{activityStateLabel(item.state)}<small className="rc3-activity-domain">{activityDomainLabel(item.domain)}</small></span></div>)}</div>
         <p className="telemetry-v2-activity-copy">Os totais incluem exclusivamente intervalos encerrados por eventos reais. Lacunas e o último evento sem sucessor não são contabilizados.</p>
       </div>}
     </section>
     <section className="telemetry-screens-section" id="telemetry-screens"><div className="telemetry-table-toolbar"><div><h2>Telas</h2><p>Status, reprodução, cache e comunicação em uma visão operacional.</p></div><label><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nome, cliente ou local…" /></label><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Todos os status</option><option value="ONLINE">Online</option><option value="ATTENTION">Atenção</option><option value="OFFLINE">Offline</option></select><button className="telemetry-clear" onClick={clearFilters}><X size={16} />Limpar filtros</button></div>
-      {!filtered.length ? <div className="telemetry-state"><strong>Sem telas para os filtros selecionados</strong><span>Ajuste ou limpe os filtros para visualizar outros dispositivos.</span></div> : <div className="telemetry-table-v2"><div className="head"><span>Status</span><span>Nome da tela</span><span>Cliente / local</span><span>Reprodução atual</span><span>Tipo / origem</span><span>Downloads de mídia</span><span>Última comunicação</span><span>Telemetria</span><span>Versão do app</span></div>{filtered.map((item) => { const playback = getPlaybackPresentation(item); const badge = getPlaybackBadge(item); return <button key={`${item.clientId}-${item.id}`} onClick={() => setSelectedKey(`${item.clientId}/${item.id}`)}><span><i className={`screen-state-dot ${item.portalStatus.toLowerCase()}`} />{STATUS_LABELS[item.portalStatus]}</span><span><strong>{item.name || item.code || item.id}</strong><small>{item.currentPlaylistName || item.telemetry?.current?.playlistId || "Playlist não informada"}</small></span><span><strong>{item.clientName}</strong><small>{item.location || "Local não informado"} · Vinculada desde: {linkedAtForScreen(item, bindings) ? new Date(timestampMs(linkedAtForScreen(item, bindings))).toLocaleDateString("pt-BR") : EMPTY}</small></span><span><strong>{item.nowPlayingTitle || item.telemetry?.current?.currentItemId || "Não informado"}</strong><small>{item.telemetry?.schemaVersion >= 3 && item.nowPlayingTitle ? "Último registro do Player · " : ""}{item.nowPlayingIndex && item.nowPlayingTotal ? `Item ${item.nowPlayingIndex}/${item.nowPlayingTotal}` : "Posição não informada"}</small></span><span className="telemetry-origin-cell"><b className={`origin-badge ${badge.className}`}>{badge.label}</b><small>Tipo de conteúdo: {playback.contentType} · {cacheLabel(item)}</small></span><span>{mediaCounters(item) ? fmtBytes(mediaCounters(item).bytesDownloaded) : EMPTY}</span><span>{formatRelativeCommunication(lastCommunication(item), now)}</span><span>{telemetryLabel(item, now)}</span><span className="telemetry-app-version">{appVersion(item)}</span></button>; })}</div>}
+      {!filtered.length ? <div className="telemetry-state"><strong>Sem telas para os filtros selecionados</strong><span>Ajuste ou limpe os filtros para visualizar outros dispositivos.</span></div> : <div className="telemetry-table-v2"><div className="head"><span>Status</span><span>Nome da tela</span><span>Cliente / local</span><span>Reprodução atual</span><span>Tipo / origem</span><span>Downloads de mídia</span><span>Última comunicação</span><span>Telemetria</span><span>Versão do app</span></div>{filtered.map((item) => { const playback = getPlaybackPresentation(item); const badge = getPlaybackBadge(item); return <button key={`${item.clientId}-${item.id}`} onClick={() => setSelectedKey(`${item.clientId}/${item.id}`)}><span><i className={`screen-state-dot ${item.portalStatus.toLowerCase()}`} />{STATUS_LABELS[item.portalStatus]}</span><span><strong>{item.name || item.code || item.id}</strong><small>{item.currentPlaylistName || item.telemetry?.current?.playlistId || "Playlist não informada"}</small></span><span><strong>{item.clientName}</strong><small>{item.location || "Local não informado"} · Vinculada desde: {linkedAtForScreen(item, bindings) ? new Date(timestampMs(linkedAtForScreen(item, bindings))).toLocaleDateString("pt-BR") : EMPTY}</small></span><span><strong>{item.nowPlayingTitle || item.telemetry?.current?.currentItemId || "Não informado"}</strong><small>{item.telemetry?.schemaVersion >= 3 && item.nowPlayingTitle ? "Último registro do Player · " : ""}{item.nowPlayingIndex && item.nowPlayingTotal ? `Item ${item.nowPlayingIndex}/${item.nowPlayingTotal}` : "Posição não informada"}</small></span><span className="telemetry-origin-cell"><b className={`origin-badge ${badge.className}`}>{badge.label}</b><small>{cacheLabel(item)}</small></span><span>{mediaCounters(item) ? fmtBytes(mediaCounters(item).bytesDownloaded) : EMPTY}</span><span>{formatRelativeCommunication(lastCommunication(item), now)}</span><span>{telemetryLabel(item, now)}</span><span className="telemetry-app-version">{appVersion(item)}</span></button>; })}</div>}
     </section>
     <section className="telemetry-events-summary" id="telemetry-events"><h2>Eventos e Logs</h2><p>Selecione uma tela na tabela para visualizar os eventos recentes disponíveis.</p><div><span>Telemetria ativa <b>{activeTelemetry}</b></span><span>Aguardando primeiro sinal <b>{waitingTelemetry}</b></span><span>Dados desatualizados <b>{filtered.filter((item) => item.telemetryState === "STALE").length}</b></span></div></section>
     {selected && <div className="telemetry-detail"><button className="close" onClick={() => setSelectedKey(null)}>Fechar</button><span>{selected.clientName}</span><h2>{selected.name || selected.code || selected.id}</h2><div className="detail-grid"><p><b>Status da tela</b>{STATUS_LABELS[selected.portalStatus]}</p><p><b>Última comunicação</b>{formatRelativeCommunication(lastCommunication(selected), now)}</p><p><b>Status da telemetria</b>{telemetryLabel(selected, now)}</p><p><b>Vinculada desde</b>{linkedAtForScreen(selected, bindings) ? new Date(timestampMs(linkedAtForScreen(selected, bindings))).toLocaleString("pt-BR") : EMPTY}</p><p><b>Início da sessão</b>{formatSessionStartedAt(

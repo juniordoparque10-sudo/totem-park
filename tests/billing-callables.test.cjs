@@ -25,13 +25,20 @@ test("every financial callable binds the production preview secret", () => {
   assert.deepEqual(Object.keys(callables).sort(), [
     "confirmFinancialActivation",
     "confirmFinancialReversion",
+    "confirmOrphanAuthRemoval",
+    "confirmPermanentClientDeletion",
+    "createFinancialClient",
     "previewFinancialActivation",
     "previewFinancialReversion",
+    "previewOrphanAuthRemoval",
+    "previewPermanentClientDeletion",
     "renewFinancialContract",
     "reverseFinancialSettlement",
     "settleFinancialInvoice",
+    "settleFinancialInvoicesBatch",
+    "updateFinancialContract"
   ]);
-  assert.equal(registrations.length, 7);
+  assert.equal(registrations.length, 14);
   for (const registration of registrations) {
     assert.deepEqual(registration.options.secrets, [previewSecret]);
     assert.equal(typeof registration.handler, "function");

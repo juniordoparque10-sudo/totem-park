@@ -114,3 +114,56 @@ export function summarizeTelemetryActivity(periods = []) {
   }
   return summary;
 }
+
+
+// RC3: merge sources without duplicating the original event IDs.
+export function mergeTelemetryActivityEvents(
+  screen = {}, remoteEvents = [], archivedEvents = [], range = {}
+) {
+  const live = screen.telemetry?.activity?.events;
+  const sources = [
+    Array.isArray(live) ? live : [],
+    Array.isArray(archivedEvents) ? archivedEvents : [],
+    Array.isArray(remoteEvents) ? remoteEvents : []
+  ];
+
+  const byId = new Map();
+
+  for (const source of sources) {
+    for (const event of source) {
+      if (!event || String(event.screenId || "") !== String(screen.id || "")) {
+        continue;
+      }
+
+      if (event.clientId && event.clientId !== screen.clientId) {
+        continue;
+      }
+
+      const normalized = normalizeTelemetryActivityEvents({
+        id:screen.id,
+        telemetry:{ activity:{ events:[event] } }
+      }, range)[0];
+
+      if (!normalized) continue;
+
+      const key = event.id
+        ? String(event.id)
+        : JSON.stringify([
+            normalized.screenId,
+            normalized.domain,
+            normalized.state,
+            normalized.atMs
+          ]);
+
+      byId.set(key, Object.freeze({
+        ...normalized,
+        id:key
+      }));
+    }
+  }
+
+  return [...byId.values()].sort(
+    (left, right) => left.atMs - right.atMs ||
+      left.id.localeCompare(right.id)
+  );
+}
