@@ -508,3 +508,19 @@ exports.updateClientEmail =
     FieldValue,
     isMaster
   });
+
+exports.collectBasicHistoryCycle = onSchedule({
+  schedule: "every 5 minutes",
+  timeZone: "America/Fortaleza",
+  timeoutSeconds: 240,
+  memory: "256MiB",
+  maxInstances: 1,
+  retryCount: 0
+}, async () => {
+  const { runBasicHistoryJob } =
+    require("./basic-history/job");
+
+  const result = await runBasicHistoryJob(db);
+
+  console.info("BASIC_HISTORY_CYCLE", result);
+});

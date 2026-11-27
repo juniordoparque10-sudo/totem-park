@@ -578,6 +578,14 @@ service cloud.firestore {
           allow delete: if isMaster();
         }
 
+        match /telemetryBasicDaily/{dayId} {
+          allow read: if isMaster()
+            || (isClientOperational(clientId)
+              && isClientOwner(clientId));
+          allow create, update, delete: if false;
+        }
+
+
         match /telemetryDaily/{dayId} {
           allow read: if isMaster() || (isClientOperational(clientId) && isClientOwner(clientId));
           allow create: if validDailyTelemetry(clientId, screenId, dayId, request.resource.data);
@@ -638,6 +646,10 @@ service cloud.firestore {
           && isClientOwner(resource.data.clientId));
     }
 
+    match /basicHistoryControl/{document=**} {
+      allow read, write: if false;
+    }
+
     match /settings/{settingId} {
       allow read: if true;
       allow write: if isMaster();
@@ -660,10 +672,10 @@ service cloud.firestore {
     }
 
     match /{collection}/{document=**} {
-      allow read: if isMaster();
+      allow read: if isMaster() && collection != "basicHistoryControl";
       allow write: if isMaster()
         && !(collection in [
-          "clients",
+          "basicHistoryControl", "clients",
           "clientEmailOperations",
           "clientDeletionOperations",
           "clientEmailLocks",
