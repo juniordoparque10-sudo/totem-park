@@ -1,3 +1,4 @@
+import { resolveWebMediaSource } from "./web-media-source.js";
 import { showClientEmailDialog } from "./client-email-dialog";
 import { createPortalSubscriptionPool } from "./portal-subscription-pool.js";
 import { readPortalCollectionOnce } from "./portal-one-shot-snapshot.js";
@@ -17641,6 +17642,7 @@ function PlayerPage() {
 
     const cacheableItems = playerItems.filter(isCacheableMediaItem);
     const totalCacheableItems = cacheableItems.length;
+
     const runId = mediaCacheRunRef.current + 1;
     mediaCacheRunRef.current = runId;
 
@@ -17728,6 +17730,7 @@ function PlayerPage() {
     })
       .then(async (result) => {
         if (mediaCacheRunRef.current !== runId) return;
+
 
         updateLocalMediaCacheMap(result.results);
 
@@ -19890,7 +19893,9 @@ function PlayerPage() {
     }
 
     if (item.type === "Vídeo") {
-      const resolvedSource = resolveAndroidMediaSource(item);
+      const resolvedSource = isNativeApp()
+        ? resolveAndroidMediaSource(item)
+        : resolveWebMediaSource(item);
       const source = resolvedSource.kind === "LOCAL" ? "LOCAL" : "REMOTE";
       const diagnosticMedia = { mediaId: item.mediaId || item.id || "", mediaName: item.title || item.name || item.fileName || "", remoteUrl: resolvedSource.remoteUrl, localPath: source === "LOCAL" ? resolvedSource.src : "", fileName: item.fileName || "", sizeBytes: Number(item.sizeBytes || 0), playlistId: activePlaylist?.id || "", screenId: screen?.id || "", src: resolvedSource.src };
       const telemetryMedia = { ...diagnosticMedia, mediaType: "VIDEO", mediaSource: source === "LOCAL" ? "CACHE_LOCAL" : "INTERNET_FALLBACK" };
@@ -20091,7 +20096,9 @@ function PlayerPage() {
       );
     }
 
-    const resolvedSource = resolveAndroidMediaSource(item);
+    const resolvedSource = isNativeApp()
+        ? resolveAndroidMediaSource(item)
+        : resolveWebMediaSource(item);
     const source = resolvedSource.kind === "LOCAL" ? "LOCAL" : "REMOTE";
     const diagnosticMedia = { mediaId: item.mediaId || item.id || "", mediaName: item.title || item.name || item.fileName || "", remoteUrl: resolvedSource.remoteUrl, localPath: source === "LOCAL" ? resolvedSource.src : "", fileName: item.fileName || "", sizeBytes: Number(item.sizeBytes || 0), playlistId: activePlaylist?.id || "", screenId: screen?.id || "", src: resolvedSource.src };
     const telemetryMedia = { ...diagnosticMedia, mediaType: "IMAGE", mediaSource: source === "LOCAL" ? "CACHE_LOCAL" : "INTERNET_FALLBACK" };

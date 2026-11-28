@@ -170,7 +170,13 @@ function shouldBypassWebMediaCache(remoteUrl) {
         url.pathname.startsWith("/v0/b/totem-park.appspot.com/o/")
       );
 
-    return !isTotemParkStorage;
+    // Allow local Storage only in the isolated emulator environment.
+    const isLabStorage =
+      import.meta.env?.VITE_USE_FIREBASE_EMULATORS === "true" &&
+      url.origin === "http://127.0.0.1:9199" &&
+      url.pathname.startsWith("/v0/b/");
+
+    return !(isTotemParkStorage || isLabStorage);
   } catch {
     return false;
   }
