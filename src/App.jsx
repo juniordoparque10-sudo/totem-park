@@ -11258,7 +11258,6 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
                   </div>
 
                   <h3>{screen.name}</h3>
-                  {isAdmin && screen.templatesV2TestMode && <div className="screen-v2-canary-badge">CANÁRIO V2 · TEMPLATES V2 EM HOMOLOGAÇÃO</div>}
                   <p>Local: {screen.location}</p>
                   <p>Playlist padrão: {screen.playlistName}</p>
 
@@ -11319,10 +11318,6 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
                     <span>Local atualizado: {formatScreenConnectionDate(deviceLocation.updatedAt)}</span>
                   </div>
 
-                  {isAdmin && <div className="screen-v2-test-control">
-                    <div><small>Controle restrito Master</small><strong>Modo de Teste Templates V2</strong><span>A liberação vale somente para esta tela.</span></div>
-                    <button type="button" className={screen.templatesV2TestMode ? "active" : ""} onClick={() => setTemplatesV2TestMode(screen, !screen.templatesV2TestMode)}>{screen.templatesV2TestMode ? "Ativado" : "Desativado"}</button>
-                  </div>}
 
                   {isAdmin && <div className="screen-v2-test-control screen-rebind-control">
                     <div><small>Controle restrito Master</small><strong>Reautorizar Player</strong><span>Libera uma única troca de identidade autenticada por 10 minutos.</span></div>
