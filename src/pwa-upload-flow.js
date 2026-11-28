@@ -1,7 +1,7 @@
 export const FIRST_UPLOAD_PROGRESS_TIMEOUT_MS = 30_000;
 
 export function isStandalonePwa({
-  matchMedia = globalThis.matchMedia,
+  matchMedia = globalThis.matchMedia?.bind(globalThis),
   navigator = globalThis.navigator,
 } = {}) {
   const displayModeStandalone = typeof matchMedia === "function"

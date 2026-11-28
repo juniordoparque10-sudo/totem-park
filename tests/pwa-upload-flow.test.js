@@ -224,3 +224,44 @@ test("completion without an intermediate snapshot still resolves cleanly", async
   assert.equal(task.unsubscribeCount, 1);
   assert.deepEqual(stages, ["UPLOAD_TASK_CREATED", "UPLOAD_COMPLETED"]);
 });
+
+
+test("RC32: preserva contexto nativo do matchMedia", () => {
+  const previous = Object.getOwnPropertyDescriptor(
+    globalThis, "matchMedia"
+  );
+
+  try {
+    Object.defineProperty(globalThis, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: function(query) {
+        assert.equal(this, globalThis);
+        assert.equal(query, "(display-mode: standalone)");
+        return { matches: true };
+      },
+    });
+
+    assert.equal(isStandalonePwa(), true);
+  } finally {
+    if (previous) {
+      Object.defineProperty(globalThis, "matchMedia", previous);
+    } else {
+      delete globalThis.matchMedia;
+    }
+  }
+});
+
+test("RC32: navegador sem matchMedia continua funcional", () => {
+  assert.equal(isStandalonePwa({
+    matchMedia: null,
+    navigator: {},
+  }), false);
+});
+
+test("RC32: deteccao standalone do iOS permanece funcional", () => {
+  assert.equal(isStandalonePwa({
+    matchMedia: null,
+    navigator: { standalone: true },
+  }), true);
+});

@@ -26,6 +26,21 @@ function nativeVersion(screen = {}, now = Date.now()) {
     return basicReportedVersion(screen)
       || { versionName: null, versionCode: null };
   }
+  const capability = screen.capabilities;
+  const boundDeviceId =
+    screen.connectedDeviceId || screen.activeDeviceId;
+
+  if (
+    capability?.platform === "WEB" &&
+    boundDeviceId &&
+    capability.deviceId === boundDeviceId
+  ) {
+    return {
+      versionName: "Versão Web",
+      versionCode: null,
+    };
+  }
+
   const telemetryVersionName = screen?.telemetry?.app?.versionName || null;
   const telemetryVersionCode = screen?.telemetry?.app?.versionCode;
   const hasTelemetryVersion = Boolean(telemetryVersionName) || numeric(telemetryVersionCode);

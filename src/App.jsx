@@ -214,6 +214,12 @@ import { syncTelemetryHistory } from "./telemetry-history-sync";
 import { createPortalScreenOrderTracker, getPortalLastSignalMs, getPortalScreenPage, getPortalScreenStatus, sortClientsAlphabetically } from "./portal-status";
 import { reportedAppVersion } from "./telemetry-card-data";
 import {
+  WEB_BASIC_INTERVAL_MS,
+  hasValidWebBinding,
+  buildWebBasicTelemetry,
+  createWebBasicHeartbeat,
+} from "./web-basic-telemetry";
+import {
   claimPlayerBinding,
   classifyPlayerBindingClaimFailure,
   classifyPlayerIdentityFailure,
@@ -16269,7 +16275,7 @@ function TVConnectPage({ playerOnly = false }) {
           Digitar outro código
         </button>
 
-        {!playerOnly && (
+        {(!playerOnly || !isNativeApp()) && (
           <button
             className="tv-change-mode-button secondary"
             onClick={() => {
@@ -16436,6 +16442,8 @@ function PlayerPage() {
   const transitionDiagnosticPreviousRef = useRef({});
   const transitionDiagnosticRescueRef = useRef(null);
   const playerBindingRef = useRef(null);
+  const webBasicScreenRef = useRef(null);
+  const webBasicSessionRef = useRef(null);
   const playerIdentityStateRef = useRef(PLAYER_IDENTITY_STATES.UNAVAILABLE);
   const capabilitySyncRef = useRef({ fingerprint:"", attemptedAt:0 });
   const operationalSnapshotRef = useRef(null);
@@ -18117,6 +18125,7 @@ function PlayerPage() {
       if (exitingTvRef.current) return;
 
       if (!screenDoc.exists()) {
+        if (!isNativeApp()) webBasicScreenRef.current = null;
         scheduleValidationTimeout("screen-document-not-confirmed");
         return;
       }
@@ -18124,6 +18133,17 @@ function PlayerPage() {
       clearTimeout(returnToTvTimerRef.current);
 
       const screenData = { id: screenDoc.id, ...screenDoc.data() };
+
+      if (!isNativeApp()) {
+        webBasicScreenRef.current = {
+          clientId,
+          screenId: screenDoc.id,
+          data: screenData,
+          confirmed:
+            screenDoc.metadata?.fromCache === false &&
+            screenDoc.metadata?.hasPendingWrites === false,
+        };
+      }
       const connectedDeviceId = screenData.connectedDeviceId || "";
       const lastSeenMs = getTimestampMs(screenData.lastSeenAt);
       const recentlyOnline = lastSeenMs > 0 && Date.now() - lastSeenMs <= 60000;
@@ -18162,7 +18182,12 @@ function PlayerPage() {
     function subscribeToScreenRef(screenRef) {
       unsubscribeScreen?.();
       runtimeDiagnostics.emit("REMOTE_LISTENER_REGISTERED", { listener:"screen", screenId:screenRef.id || "" });
-      unsubscribeScreen = onSnapshot(screenRef, handleScreenData, (error) => {
+      unsubscribeScreen = onSnapshot(
+        screenRef,
+        { includeMetadataChanges: !isNativeApp() },
+        handleScreenData,
+        (error) => {
+        if (!isNativeApp()) webBasicScreenRef.current = null;
         console.log("Erro ao acompanhar tela do player:", error);
         const result = classifyLinkValidation({ error });
         setLinkValidationState(result.state);
@@ -18220,8 +18245,9 @@ function PlayerPage() {
           where("code", "==", codigo.toUpperCase())
         );
 
-        unsubscribeScreen = onSnapshot(screenQuery, (snapshot) => {
+        unsubscribeScreen = onSnapshot(screenQuery, { includeMetadataChanges: !isNativeApp() }, (snapshot) => {
           if (snapshot.empty) {
+            if (!isNativeApp()) webBasicScreenRef.current = null;
             scheduleValidationTimeout("screen-query-empty");
             return;
           }
@@ -18252,6 +18278,7 @@ function PlayerPage() {
     subscribeToScreen();
     const retryValidation = () => subscribeToScreen();
     const markOffline = () => {
+      if (!isNativeApp()) webBasicScreenRef.current = null;
       setLinkValidationState(LINK_STATES.OFFLINE);
       logLinkEvent(LINK_STATES.OFFLINE);
       setLoading(false);
@@ -18462,7 +18489,157 @@ function PlayerPage() {
   }, [clientId]);
 
   useEffect(() => {
-    if (!screen?.id || !clientId) return;
+    if (isNativeApp() || !screen?.id || !clientId) return;
+
+    const screenId = screen.id;
+    const deviceId = getTotemDeviceId();
+    const screenDocRef = doc(db, "clients", clientId, "screens", screenId);
+    const scope = `${clientId}|${screenId}|${deviceId}`;
+
+    if (webBasicSessionRef.current?.scope !== scope) {
+      webBasicSessionRef.current = {
+        scope,
+        sessionId: globalThis.crypto?.randomUUID?.()
+          || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        startedAt: new Date().toISOString(),
+      };
+    }
+
+    const session = webBasicSessionRef.current;
+    let cancelled = false;
+
+    function canSend() {
+      if (
+        cancelled ||
+        exitingTvRef.current ||
+        navigator.onLine === false
+      ) return false;
+
+      if (!hasValidWebBinding({
+        binding: playerBindingRef.current,
+        uid: auth.currentUser?.uid,
+        clientId,
+        screenId,
+        deviceId,
+      })) return false;
+
+      const latest = webBasicScreenRef.current;
+
+      if (
+        !latest?.confirmed ||
+        latest.clientId !== clientId ||
+        latest.screenId !== screenId
+      ) return false;
+
+      const data = latest.data;
+
+      if (isCurrentSessionExitCommand(
+        data.remoteCommand,
+        data.commandStatus
+      )) return false;
+
+      const connected = data.connectedDeviceId || data.activeDeviceId;
+
+      if (connected && connected !== deviceId) return false;
+
+      // Do not overwrite legacy activity before its preservation
+      // and migration have been validated.
+      const activity = data.telemetry?.activity;
+
+      if (activity && Object.keys(activity).length > 0) return false;
+
+      return true;
+    }
+
+    const heartbeat = createWebBasicHeartbeat({
+      intervalMs: WEB_BASIC_INTERVAL_MS,
+      canSend,
+      send: async () => {
+        if (!canSend()) return;
+
+        const telemetry = buildWebBasicTelemetry({
+          clientId,
+          screenId,
+          deviceId,
+          sessionId: session.sessionId,
+          startedAt: session.startedAt,
+          heartbeatAt: serverTimestamp(),
+          activeType:
+            operationalSnapshotRef.current?.currentItemType || "",
+        });
+
+        await updateDoc(screenDocRef, {
+          connectedDeviceId: deviceId,
+          activeDeviceId: deleteField(),
+          status: "online",
+          lastConnection: new Date().toLocaleString("pt-BR"),
+          lastSeenAt: serverTimestamp(),
+          telemetry,
+          telemetryUpdatedAt: serverTimestamp(),
+        });
+
+        if (cancelled || exitingTvRef.current) return;
+
+        const latestCapability =
+          webBasicScreenRef.current?.data?.capabilities;
+
+        const capabilities = getWebPlayerV2Capabilities(deviceId);
+
+        const alreadyAnnounced =
+          latestCapability?.deviceId === deviceId &&
+          latestCapability?.platform === "WEB" &&
+          latestCapability?.playlistItemNavigation === true &&
+          latestCapability?.templatesV2 === true &&
+          latestCapability?.templatesV2DynamicPhase1 === true;
+
+        if (!alreadyAnnounced && canSend()) {
+          await updateDoc(screenDocRef, { capabilities });
+        }
+      },
+    });
+
+    const tick = async () => {
+      const result = await heartbeat.tick();
+
+      if (result.status === "FAILED" && !cancelled) {
+        console.warn(
+          "Web BASIC heartbeat:",
+          result.error?.code || result.error?.message || "FAILED"
+        );
+
+        if (result.error?.code === "permission-denied") {
+          playerBindingRef.current = null;
+          playerIdentityStateRef.current =
+            PLAYER_IDENTITY_STATES.REVOKED;
+        }
+      }
+    };
+
+    void tick();
+
+    const timer = window.setInterval(
+      tick,
+      WEB_BASIC_INTERVAL_MS
+    );
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void tick();
+    };
+
+    window.addEventListener("online", tick);
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      cancelled = true;
+      heartbeat.stop();
+      window.clearInterval(timer);
+      window.removeEventListener("online", tick);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [screen?.id, clientId]);
+
+  useEffect(() => {
+    if (!isNativeApp() || !screen?.id || !clientId) return;
 
     const screenDocRef = doc(
       db,

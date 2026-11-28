@@ -239,3 +239,66 @@ test("playback origin chart considers only online screens and keeps unknown onli
     total:0,
   });
 });
+
+
+test("RC32: identifica Player Web com dispositivo correspondente", () => {
+  assert.equal(reportedAppVersion({
+    connectedDeviceId: "web-device",
+    capabilities: {
+      platform: "WEB",
+      deviceId: "web-device",
+    },
+  }), "Versão Web");
+});
+
+test("RC32: rejeita capacidade Web de dispositivo anterior", () => {
+  assert.equal(reportedAppVersion({
+    connectedDeviceId: "android-device",
+    capabilities: {
+      platform: "WEB",
+      deviceId: "old-web-device",
+    },
+    playerVersionName: "Android",
+    playerVersionCode: 22,
+  }), "Android (22)");
+});
+
+test("RC32: nao presume Web quando plataforma desconhecida", () => {
+  assert.equal(reportedAppVersion({
+    connectedDeviceId: "unknown-device",
+  }), null);
+});
+
+test("RC32: capacidade Web sem vinculo nao identifica versao", () => {
+  assert.equal(reportedAppVersion({
+    capabilities: {
+      platform: "WEB",
+      deviceId: "web-device",
+    },
+  }), null);
+});
+
+test("RC32: preserva identificacao Android BASIC", () => {
+  assert.equal(reportedAppVersion({
+    id: "screen",
+    clientId: "client",
+    connectedDeviceId: "android-device",
+    capabilities: {
+      platform: "WEB",
+      deviceId: "old-web-device",
+    },
+    telemetry: {
+      schemaVersion: 5,
+      profile: "BASIC",
+      identity: {
+        screenId: "screen",
+        clientId: "client",
+        deviceId: "android-device",
+      },
+      installation: {
+        versionName: "Build 26",
+        versionCode: 22,
+      },
+    },
+  }), "Build 26 (22)");
+});

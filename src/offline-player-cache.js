@@ -159,7 +159,18 @@ function shouldBypassWebMediaCache(remoteUrl) {
   if (!webOrigin) return false;
 
   try {
-    return new URL(remoteUrl, webOrigin).origin !== webOrigin;
+    const url = new URL(remoteUrl, webOrigin);
+
+    if (url.origin === webOrigin) return false;
+
+    const isTotemParkStorage =
+      url.origin === "https://firebasestorage.googleapis.com" &&
+      (
+        url.pathname.startsWith("/v0/b/totem-park.firebasestorage.app/o/") ||
+        url.pathname.startsWith("/v0/b/totem-park.appspot.com/o/")
+      );
+
+    return !isTotemParkStorage;
   } catch {
     return false;
   }
