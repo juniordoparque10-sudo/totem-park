@@ -1,3 +1,4 @@
+import { createWebNowPlayingState } from "./web-basic-now-playing.js";
 import { resolveWebMediaSource } from "./web-media-source.js";
 import { showClientEmailDialog } from "./client-email-dialog";
 import { createPortalSubscriptionPool } from "./portal-subscription-pool.js";
@@ -16478,6 +16479,8 @@ function PlayerPage() {
   const playbackTimingKeyRef = useRef("");
   const playbackRemainingRef = useRef(0);
   const playbackStartedAtRef = useRef(0);
+  const webNowPlayingRef = useRef(null);
+  if (!webNowPlayingRef.current) webNowPlayingRef.current = createWebNowPlayingState();
   const jumpVideoRefs = useRef(new Map());
   const releasingVideoNodesRef = useRef(new WeakSet());
   const jumpLastReactKeyRef = useRef("");
@@ -18671,12 +18674,16 @@ function PlayerPage() {
           lastSeenAt: serverTimestamp(),
           telemetry,
           telemetryUpdatedAt: serverTimestamp(),
+          ...(webNowPlayingRef.current.read(
+            JSON.stringify([clientId, screenId])
+          ) || {}),
         });
       },
     });
 
     const tick = async () => {
       const result = await heartbeat.tick();
+
 
       if (result.status === "FAILED" && !cancelled) {
         console.warn(
@@ -18694,10 +18701,8 @@ function PlayerPage() {
 
     void tick();
 
-    const timer = window.setInterval(
-      tick,
-      WEB_BASIC_INTERVAL_MS
-    );
+    // Local eligibility checks do not perform Firestore operations.
+    const timer = window.setInterval(tick, 1000);
 
     const onVisible = () => {
       if (document.visibilityState === "visible") void tick();
@@ -19148,13 +19153,19 @@ function PlayerPage() {
 
 
   useEffect(() => {
-    if (!screen?.id || !clientId || !activePlaylist) return;
+    if (!screen?.id || !clientId || !activePlaylist) {
+      if (!isNativeApp()) webNowPlayingRef.current.clear();
+      return;
+    }
 
     const items = playerItems;
     const safeIndex = mediaIndex >= items.length ? 0 : mediaIndex;
     const currentItem = items[safeIndex];
 
-    if (!currentItem) return;
+    if (!currentItem) {
+      if (!isNativeApp()) webNowPlayingRef.current.clear();
+      return;
+    }
 
     const screenDocRef = doc(
       db,
@@ -19164,9 +19175,7 @@ function PlayerPage() {
       screen.id
     );
 
-    async function updateNowPlaying() {
-      try {
-        await updateDoc(screenDocRef, {
+    const nowPlayingPayload = {
           nowPlayingTitle: currentItem.title || currentItem.name || "",
           nowPlayingType:
             currentItem.playerItemType === "template"
@@ -19189,6 +19198,27 @@ function PlayerPage() {
           currentPlaylistId: activePlaylist.id || "",
           currentPlaylistName: activePlaylist.name || "",
           currentPlaylistMode: activeMode,
+    };
+
+    if (!isNativeApp()) {
+      webNowPlayingRef.current.capture({
+        scope: JSON.stringify([clientId, screen.id]),
+        executionKey: JSON.stringify([
+          activePlaylist.id,
+          activePlaylistRevision,
+          safeIndex,
+          currentPlaybackExecutionId,
+          singleImageLoopCycle,
+        ]),
+        payload: nowPlayingPayload,
+      });
+      return;
+    }
+
+    async function updateNowPlaying() {
+      try {
+        await updateDoc(screenDocRef, {
+          ...nowPlayingPayload,
           lastMediaUpdateAt: serverTimestamp(),
         });
       } catch (error) {
@@ -19197,7 +19227,7 @@ function PlayerPage() {
     }
 
     updateNowPlaying();
-  }, [screen?.id, clientId, activePlaylist?.id, activeMode, mediaIndex, activeItemsKey, mediaCacheReadyKey]);
+  }, [screen?.id, clientId, activePlaylist?.id, activeMode, mediaIndex, activeItemsKey, mediaCacheReadyKey, isNativeApp() ? null : currentPlaybackExecutionId, isNativeApp() ? null : singleImageLoopCycle]);
 
   useEffect(() => {
     if (!clientId) return;

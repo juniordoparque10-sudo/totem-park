@@ -186,3 +186,27 @@ test("Heartbeat encerrado nao inicia novas gravacoes", async () => {
   assert.equal((await heartbeat.tick()).status, "STOPPED");
   assert.equal(writes, 0);
 });
+
+test("Heartbeat tolera pequenas variacoes do temporizador Web", async () => {
+  let clock = 100000;
+  let sends = 0;
+
+  const heartbeat = createWebBasicHeartbeat({
+    intervalMs: 15000,
+    now: () => clock,
+    canSend: () => true,
+    send: async () => { sends++; },
+  });
+
+  assert.equal((await heartbeat.tick()).status, "SENT");
+
+  clock += 5000;
+  assert.equal((await heartbeat.tick()).status, "THROTTLED");
+
+  clock += 9995;
+  assert.equal((await heartbeat.tick()).status, "SENT");
+
+  assert.equal(sends, 2);
+
+  heartbeat.stop();
+});

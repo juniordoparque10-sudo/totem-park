@@ -217,3 +217,103 @@ test("09 - atividade antiga nao pode ser sobrescrita pelo BASIC", async () => {
     "historical-event"
   );
 });
+
+function combinedPayload(overrides = {}) {
+  return {
+    ...payload(),
+    nowPlayingTitle: "Video LAB",
+    nowPlayingType: "Video",
+    nowPlayingIndex: 2,
+    nowPlayingTotal: 3,
+    currentPlaylistId: "playlist-lab",
+    lastMediaUpdateAt: new Date(Date.now() - 5000),
+    ...overrides,
+  };
+}
+
+test("10 - Web BASIC permite gravacao consolidada com vinculo correto", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    await updateDoc(doc(context.firestore(), screenPath), {
+      telemetry: deleteField(),
+      connectedDeviceId: "device-web",
+    });
+  });
+
+  const db = env.authenticatedContext("player-web").firestore();
+
+  await assertSucceeds(
+    updateDoc(doc(db, screenPath), combinedPayload())
+  );
+
+  const snapshot = await getDoc(doc(db, screenPath));
+
+  assert.equal(snapshot.data().nowPlayingIndex, 2);
+  assert.equal(snapshot.data().nowPlayingTotal, 3);
+});
+
+test("11 - gravacao consolidada rejeita usuario sem vinculo", async () => {
+  const db = env.authenticatedContext("unbound-web").firestore();
+
+  await assertFails(
+    updateDoc(doc(db, screenPath), combinedPayload())
+  );
+});
+
+test("12 - gravacao consolidada rejeita vinculo revogado", async () => {
+  const db = env.authenticatedContext("revoked-web").firestore();
+
+  await assertFails(
+    updateDoc(doc(db, screenPath), combinedPayload())
+  );
+});
+
+test("13 - gravacao consolidada rejeita usuario anonimo sem autenticacao", async () => {
+  const db = env.unauthenticatedContext().firestore();
+
+  await assertFails(
+    updateDoc(doc(db, screenPath), combinedPayload())
+  );
+});
+
+test("14 - gravacao consolidada rejeita outro dispositivo ativo", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    await updateDoc(doc(context.firestore(), screenPath), {
+      connectedDeviceId: "other-device",
+    });
+  });
+
+  try {
+    const db = env.authenticatedContext("player-web").firestore();
+
+    await assertFails(
+      updateDoc(doc(db, screenPath), combinedPayload())
+    );
+  } finally {
+    await env.withSecurityRulesDisabled(async context => {
+      await updateDoc(doc(context.firestore(), screenPath), {
+        connectedDeviceId: "device-web",
+      });
+    });
+  }
+});
+
+test("15 - gravacao consolidada rejeita alteracao de comando remoto", async () => {
+  const db = env.authenticatedContext("player-web").firestore();
+
+  await assertFails(
+    updateDoc(doc(db, screenPath), combinedPayload({
+      remoteCommand: { type: "blackout" },
+    }))
+  );
+});
+
+test("16 - gravacao consolidada rejeita indice invalido", async () => {
+  const db = env.authenticatedContext("player-web").firestore();
+
+  await assertFails(
+    updateDoc(doc(db, screenPath), combinedPayload({
+      nowPlayingIndex: 4,
+      nowPlayingTotal: 3,
+    }))
+  );
+});

@@ -79,7 +79,7 @@ export function createWebBasicHeartbeat({
 
     if (
       lastAttemptAt !== null &&
-      time - lastAttemptAt < intervalMs
+      time - lastAttemptAt < intervalMs - Math.min(250, intervalMs * 0.02)
     ) {
       return { status: "THROTTLED" };
     }

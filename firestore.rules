@@ -8,14 +8,15 @@ service cloud.firestore {
 
     function isMaster() {
       return signedIn()
+        && request.auth.token.get("email", "") != ""
         && (
           (
             exists(/databases/$(database)/documents/settings/masterAccess)
-            && request.auth.token.email in get(/databases/$(database)/documents/settings/masterAccess).data.emails
+            && request.auth.token.get("email", "") in get(/databases/$(database)/documents/settings/masterAccess).data.emails
           )
           || (
             !exists(/databases/$(database)/documents/settings/masterAccess)
-            && request.auth.token.email in [
+            && request.auth.token.get("email", "") in [
               "admin@parksolutions.com",
               "juniordoparque10@gmail.com"
             ]
@@ -451,6 +452,58 @@ service cloud.firestore {
         );
     }
 
+    function isAllowedWebBasicCombinedUpdate(clientId, screenId) {
+      let next = request.resource.data;
+      let telemetry = next.get("telemetry", {});
+
+      return hasActivePlayerBinding(clientId, screenId)
+        && resource.data.get("connectedDeviceId", "") == playerBinding().data.deviceId
+        && next.connectedDeviceId == playerBinding().data.deviceId
+        && next.status == "online"
+        && next.lastSeenAt == request.time
+        && next.telemetryUpdatedAt == request.time
+        && telemetry.get("schemaVersion", 0) == 5
+        && telemetry.get("profile", "") == "BASIC"
+        && telemetry.get("installation", {}).get("platform", "") == "WEB"
+        && telemetry.get("identity", {}).get("clientId", "") == clientId
+        && telemetry.identity.get("screenId", "") == screenId
+        && telemetry.identity.get("deviceId", "") == playerBinding().data.deviceId
+        && telemetry.session.lastHeartbeatAt == request.time
+        && next.lastMediaUpdateAt is timestamp
+        && next.lastMediaUpdateAt <= request.time + duration.value(5, "s")
+        && next.diff(resource.data).affectedKeys().hasOnly([
+          "activeDeviceId",
+          "connectedDeviceId",
+          "lastConnection",
+          "lastSeenAt",
+          "status",
+          "telemetry",
+          "telemetryUpdatedAt",
+          "nowPlayingTitle",
+          "nowPlayingType",
+          "nowPlayingDuration",
+          "nowPlayingPreview",
+          "nowPlayingOrientation",
+          "nowPlayingAspectRatio",
+          "nowPlayingWidth",
+          "nowPlayingHeight",
+          "nowPlayingTemplateType",
+          "nowPlayingItemType",
+          "nowPlayingSound",
+          "currentMediaSource",
+          "nowPlayingIndex",
+          "nowPlayingTotal",
+          "currentPlaylistId",
+          "currentPlaylistName",
+          "currentPlaylistMode",
+          "lastMediaUpdateAt"
+        ])
+        && next.nowPlayingIndex is int
+        && next.nowPlayingTotal is int
+        && next.nowPlayingIndex >= 1
+        && next.nowPlayingIndex <= next.nowPlayingTotal;
+    }
+
     function isAllowedPlayerCapabilityUpdate(clientId, screenId) {
       return hasActivePlayerBinding(clientId, screenId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -552,6 +605,7 @@ service cloud.firestore {
             || (!cacheFailureDiagnosticsChanged() && (isClientOwner(clientId)
               || isAllowedPublicScreenUpdate()
               || isAllowedPlayerTelemetryUpdate(clientId, screenId)
+              || isAllowedWebBasicCombinedUpdate(clientId, screenId)
               || isAllowedPlayerCapabilityUpdate(clientId, screenId)
               || isAllowedPlayerActivityUpdate(clientId, screenId)))
           )
