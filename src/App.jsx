@@ -54,7 +54,7 @@ import {
   readV20TransitionDiagnosticRescue,
 } from "./transition-diagnostic-rescue";
 ﻿import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Routes, Route, Navigate, useParams, useNavigate } from "react-router-dom";
+import { useLocation,  Routes, Route, Navigate, useParams, useNavigate } from "react-router-dom";
 import { initializeApp, deleteApp } from "firebase/app";
 import { registerPlugin } from "@capacitor/core";
 
@@ -4068,8 +4068,28 @@ export default function App() {
   return IS_PLAYER_BUILD ? <PlayerOnlyApp /> : <FullApp />;
 }
 
+function WebPlayerOrientationRoute({ screenRotation, onScreenRotationChange }) {
+  const navigate = useNavigate();
+
+  return (
+    <PlayerOnlyOrientationChoice
+      screenRotation={screenRotation}
+      onScreenRotationChange={onScreenRotationChange}
+      onContinue={() => {
+        localStorage.setItem("totempark-screen-rotation", screenRotation);
+        navigate("/tv", { replace: true });
+      }}
+    />
+  );
+}
+
 function FullApp() {
-  const [screenRotation, setScreenRotation] = useState(getSavedScreenRotation);
+  const location = useLocation();
+  const [screenRotation, setScreenRotation] = useState(() => {
+    if (isNativeApp()) return getSavedScreenRotation();
+    const saved = localStorage.getItem("totempark-screen-rotation");
+    return Object.hasOwn(SCREEN_ROTATIONS, saved) ? saved : "horizontal";
+  });
 
   function handleScreenRotation(rotation) {
     if (!isNativeApp() || !Object.hasOwn(SCREEN_ROTATIONS, rotation)) return;
@@ -4090,12 +4110,44 @@ function FullApp() {
         )}
       />
       <Route path="/solicitar-conta" element={<AccountRequestPage />} />
+      {!isNativeApp() && (
+        <Route
+          path="/orientacao"
+          element={
+            <WebPlayerOrientationRoute
+              screenRotation={screenRotation}
+              onScreenRotationChange={(rotation) => {
+                if (!Object.hasOwn(SCREEN_ROTATIONS, rotation)) return;
+                localStorage.setItem("totempark-screen-rotation", rotation);
+                setScreenRotation(rotation);
+              }}
+            />
+          }
+        />
+      )}
       <Route path="/tv" element={<TVConnectPage />} />
       <Route path="/player/:clientId/:codigo" element={<PlayerPage />} />
     </Routes>
   );
 
-  if (!isNativeApp()) return routes;
+  if (!isNativeApp()) {
+    const webPlayerRoute =
+      location.pathname === "/tv" ||
+      location.pathname === "/orientacao" ||
+      location.pathname.startsWith("/player/");
+
+    if (!webPlayerRoute || screenRotation === "horizontal") {
+      return routes;
+    }
+
+    return (
+      <div className={`native-rotation-shell player-only-shell rotation-${screenRotation}`}>
+        <div className="native-rotation-content">
+          {routes}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`native-rotation-shell rotation-${screenRotation}`}>
@@ -16210,7 +16262,7 @@ function TVConnectPage({ playerOnly = false }) {
   }
 
   return (
-    <div className="tv-connect-page tv-connect-shell">
+    <div className={`tv-connect-page tv-connect-shell${isNativeApp() ? "" : " tv-connect-web-compact"}`}>
       <div className="tv-connect-card tv-code-only-card tv-connect-premium-card">
         <img src={logo} alt="Totem Park" className="tv-connect-logo" />
 
@@ -16275,7 +16327,17 @@ function TVConnectPage({ playerOnly = false }) {
           Digitar outro código
         </button>
 
-        {(!playerOnly || !isNativeApp()) && (
+        {!isNativeApp() && (
+          <button
+            className="tv-change-mode-button secondary"
+            disabled={loading}
+            onClick={() => navigate("/orientacao")}
+          >
+            Voltar à seleção de orientação
+          </button>
+        )}
+
+        {!playerOnly && (
           <button
             className="tv-change-mode-button secondary"
             onClick={() => {
@@ -18551,10 +18613,40 @@ function PlayerPage() {
       return true;
     }
 
+    let capabilityRetryAfter = 0;
+
     const heartbeat = createWebBasicHeartbeat({
       intervalMs: WEB_BASIC_INTERVAL_MS,
       canSend,
       send: async () => {
+        if (!canSend()) return;
+
+        const latestCapability =
+          webBasicScreenRef.current?.data?.capabilities;
+
+        const capabilities = getWebPlayerV2Capabilities(deviceId);
+
+        const alreadyAnnounced =
+          latestCapability?.deviceId === deviceId &&
+          latestCapability?.platform === "WEB" &&
+          latestCapability?.playlistItemNavigation === true &&
+          latestCapability?.templatesV2 === true &&
+          latestCapability?.templatesV2DynamicPhase1 === true;
+
+        if (!alreadyAnnounced && Date.now() >= capabilityRetryAfter) {
+          capabilityRetryAfter =
+            Date.now() + PLAYER_CAPABILITY_RETRY_INTERVAL_MS;
+
+          try {
+            await updateDoc(screenDocRef, { capabilities });
+          } catch (error) {
+            console.warn(
+              "Web BASIC capabilities:",
+              error?.code || error?.message || "FAILED"
+            );
+          }
+        }
+
         if (!canSend()) return;
 
         const telemetry = buildWebBasicTelemetry({
@@ -18577,24 +18669,6 @@ function PlayerPage() {
           telemetry,
           telemetryUpdatedAt: serverTimestamp(),
         });
-
-        if (cancelled || exitingTvRef.current) return;
-
-        const latestCapability =
-          webBasicScreenRef.current?.data?.capabilities;
-
-        const capabilities = getWebPlayerV2Capabilities(deviceId);
-
-        const alreadyAnnounced =
-          latestCapability?.deviceId === deviceId &&
-          latestCapability?.platform === "WEB" &&
-          latestCapability?.playlistItemNavigation === true &&
-          latestCapability?.templatesV2 === true &&
-          latestCapability?.templatesV2DynamicPhase1 === true;
-
-        if (!alreadyAnnounced && canSend()) {
-          await updateDoc(screenDocRef, { capabilities });
-        }
       },
     });
 

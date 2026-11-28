@@ -185,6 +185,27 @@ export function isTelemetryEnabledForScreen(config, screen) {
 
 export function getTelemetryVisualState({ config, screen, now = Date.now(), readError = false, periodHasData = true }) {
   if (readError) return "READ_ERROR";
+  // BASIC telemetry is independent of the advanced pilot.
+  if (isBasicTelemetry(screen?.telemetry)) {
+    const heartbeatAt = basicHeartbeatMs(screen);
+
+    if (!heartbeatAt) return "WAITING_FIRST_SIGNAL";
+
+    const age = now - heartbeatAt;
+
+    if (age < -5000) return "STALE";
+
+    if (getPortalScreenStatus(screen, now) === "OFFLINE") {
+      return "SCREEN_OFFLINE";
+    }
+
+    if (age >= SCREEN_ONLINE_THRESHOLD_MS) return "STALE";
+
+    if (!periodHasData) return "NO_DATA_PERIOD";
+
+    return "ACTIVE";
+  }
+
   if (!isTelemetryEnabledForScreen(config, screen)) return "DISABLED";
   if (!screen?.telemetry || !timestampMs(screen.telemetryUpdatedAt)) return "WAITING_FIRST_SIGNAL";
   if (Number(screen.telemetry.schemaVersion) >= 3) {

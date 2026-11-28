@@ -78,7 +78,7 @@ test("Conectar TV usa folha local e preserva campo funcional", async () => {
     readFile(new URL("../src/tv-connect.css", import.meta.url), "utf8"),
   ]);
   assert.match(app, /import "\.\/tv-connect\.css"/);
-  assert.match(app, /className="[^"]*tv-connect-shell[^"]*"/);
+  assert.match(app, /className=(?:"[^"]*tv-connect-shell[^"]*"|\{`[^`]*tv-connect-shell[^`]*`\})/);
   assert.match(app, /value=\{screenCode\}/);
   assert.match(app, /autoFocus/);
   assert.match(css, /\.tv-connect-shell/);

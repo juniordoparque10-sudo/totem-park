@@ -156,3 +156,107 @@ test("telemetry tracker orders offline screens by their latest communication", (
   old.lastSeenAt = now - 95_000;
   assert.deepEqual(tracker.sort([recent,online,old], now).map(({ id }) => id), ["online","old","recent"]);
 });
+
+
+function basicTestScreen(now, platform = "WEB") {
+  return {
+    id: "screen",
+    clientId: "client",
+    connectedDeviceId: "device",
+    lastSeenAt: now - 10000,
+    telemetryUpdatedAt: now - 10000,
+    telemetry: {
+      schemaVersion: 5,
+      profile: "BASIC",
+      identity: {
+        clientId: "client",
+        screenId: "screen",
+        deviceId: "device",
+      },
+      installation: { platform },
+      session: {
+        lastHeartbeatAt: {
+          toMillis: () => now - 10000,
+        },
+      },
+    },
+  };
+}
+
+test("BASIC telemetry works independently of advanced pilot", () => {
+  const now = 1000000;
+
+  for (const platform of ["WEB", "ANDROID"]) {
+    const screen = basicTestScreen(now, platform);
+
+    assert.equal(getTelemetryVisualState({
+      screen, config: { enabled: false }, now,
+    }), "ACTIVE");
+  }
+});
+
+test("BASIC telemetry respects stale and offline boundaries", () => {
+  const now = 1000000;
+  const screen = basicTestScreen(now);
+
+  assert.equal(getTelemetryVisualState({
+    screen, now: now + 34999,
+  }), "ACTIVE");
+
+  assert.equal(getTelemetryVisualState({
+    screen, now: now + 35000,
+  }), "STALE");
+
+  assert.equal(getTelemetryVisualState({
+    screen, now: now + 80000,
+  }), "SCREEN_OFFLINE");
+});
+
+test("BASIC telemetry rejects mismatched device identity", () => {
+  const now = 1000000;
+  const screen = basicTestScreen(now);
+
+  screen.telemetry.identity.deviceId = "other";
+
+  assert.equal(getTelemetryVisualState({
+    screen, now,
+  }), "WAITING_FIRST_SIGNAL");
+});
+
+test("BASIC telemetry rejects excessive future timestamps", () => {
+  const now = 1000000;
+  const screen = basicTestScreen(now);
+
+  screen.telemetry.session.lastHeartbeatAt = now + 6000;
+
+  assert.equal(getTelemetryVisualState({
+    screen, now,
+  }), "STALE");
+});
+
+test("BASIC telemetry preserves read errors and period handling", () => {
+  const now = 1000000;
+  const screen = basicTestScreen(now);
+
+  assert.equal(getTelemetryVisualState({
+    screen, now, readError: true,
+  }), "READ_ERROR");
+
+  assert.equal(getTelemetryVisualState({
+    screen, now, periodHasData: false,
+  }), "NO_DATA_PERIOD");
+});
+
+test("advanced telemetry still respects its pilot configuration", () => {
+  const now = 1000000;
+  const screen = v5Screen(now);
+
+  assert.equal(getTelemetryVisualState({
+    screen, now, config: { enabled: false },
+  }), "DISABLED");
+
+  assert.equal(getTelemetryVisualState({
+    screen, now,
+    config: { enabled: true, screenIds: ["screen"] },
+  }), "ACTIVE");
+});
