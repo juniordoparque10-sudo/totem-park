@@ -26,3 +26,4 @@ android/app/src/playerRcSecureLinkExperiment/assets/public
 *.sw?
 
 .vercel
+.env*

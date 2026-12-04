@@ -8,7 +8,7 @@ test("both donuts share one component and keep auxiliary text outside the center
   assert.equal((dashboard.match(/<Donut /g) || []).length, 2);
   assert.match(dashboard, /telemetry-donut-caption/);
   assert.doesNotMatch(dashboard, /<div><strong>\{centerValue\}<\/strong><span>/);
-  assert.match(dashboard, /caption="Com origem medida"/);
+  assert.match(dashboard, /caption="Com origem informada"/);
   assert.match(dashboard, /caption="Telas monitoradas"/);
 });
 

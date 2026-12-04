@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {effectiveDensity,densityPolicy,readDensity,writeDensity} from "../src/templates-v2/editor/template-card-density.mjs";
+import {playlistTemplateGroups} from "../src/templates-v2/editor/playlist-template-groups.mjs";
+for(const [w,c] of [[240,1],[280,2],[390,2],[620,3],[1000,3],[1100,3],[1700,3]]) test(`default ${w}`,()=>assert.equal(effectiveDensity(w),c));
+for(const c of [2,3,4,5])test(`desktop explicit ${c}`,()=>assert.equal(effectiveDensity(1500,{desktop:c}),c));
+test("stored preference persists",()=>{const m=new Map();const s={getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)};writeDensity(s,"desktop",5);assert.equal(effectiveDensity(1500,readDensity(s)),5);assert.equal(effectiveDensity(390,readDensity(s)),2)});
+test("mobile never forces three columns",()=>{assert.equal(effectiveDensity(240,{mobile:2}),1);assert.equal(effectiveDensity(390,{mobile:5}),2)});
+const items=[{v:false,o:"Paisagem"},{v:true,o:"Paisagem"},{v:false,o:"Retrato"},{v:true,o:"Retrato"}];
+for(const o of ["Paisagem","Retrato","Paisagem + Retrato"])test(`compatible ${o}`,()=>{const g=playlistTemplateGroups({templates:items,orientation:o,isV2:t=>t.v,isCompatible:(t,o)=>o==="Paisagem + Retrato"||t.o===o,aspectClass:t=>t.o==="Retrato"?"portrait":"landscape"});assert.equal(g.flatMap(x=>x.items).length,o==="Paisagem + Retrato"?4:2);assert.ok(g.every(x=>x.items.length&& (o==="Paisagem + Retrato"||x.orientation===o)))});

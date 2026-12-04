@@ -261,6 +261,8 @@ import {
 import TemplateV2Editor from "./templates-v2/editor/TemplateV2Editor";
 import TemplateV2Renderer from "./templates-v2/TemplateV2Renderer";
 import TemplateV2DynamicStage from "./templates-v2/editor/TemplateV2DynamicStage";
+import PlaylistTemplateGroups from "./templates-v2/editor/PlaylistTemplateGroups";
+import TemplateV2PlaylistPickerCard from "./templates-v2/editor/TemplateV2PlaylistPickerCard";
 import TemplateScaledStage from "./TemplateScaledStage";
 import PortalModal from "./PortalModal";
 import PreviewModal from "./PreviewModal";
@@ -5688,6 +5690,26 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
                 const previewOrientation = screen.nowPlayingOrientation || screen.orientation || "Paisagem";
                 const isPortraitPreview = /retrato|portrait/i.test(previewOrientation);
 
+                const activePlaylist = getDashboardActivePlaylist(screen);
+                const currentIndex = getPlaylistPreviewIndex(activePlaylist, now, screen);
+                const reportedIndex = Math.max(0, Number(screen.nowPlayingIndex || 1) - 1);
+                const activeItem = activePlaylist?.items?.[currentIndex] || activePlaylist?.items?.[0];
+                const canUseLivePreview = screen.nowPlayingPreview && reportedIndex === currentIndex;
+                const previewMedia = canUseLivePreview
+                  ? {
+                      ...activeItem,
+                      preview: screen.nowPlayingPreview,
+                      title: screen.nowPlayingTitle || activeItem?.title || activeItem?.name || "Midia atual",
+                      type: screen.nowPlayingType || activeItem?.type || "Imagem",
+                      orientation: screen.nowPlayingOrientation || activeItem?.orientation || screen.orientation || "Paisagem",
+                      aspectRatio: screen.nowPlayingAspectRatio || activeItem?.aspectRatio || "",
+                      width: screen.nowPlayingWidth || activeItem?.width || null,
+                      height: screen.nowPlayingHeight || activeItem?.height || null,
+                      templateType: screen.nowPlayingTemplateType || activeItem?.templateType || "",
+                      playerItemType: screen.nowPlayingItemType || activeItem?.playerItemType || "",
+                    }
+                  : activeItem || buildLivePreviewMedia(screen, null);
+
                 return (
                   <div className="premium-screen-row realtime-screen-card" key={`${screen.clientId}-${screen.id}`} role="button" tabIndex={0} onClick={() => onOpenTelemetry?.(screen)} onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenTelemetry?.(screen); }
@@ -5707,11 +5729,14 @@ function Dashboard({ onNavigate, onOpenTelemetry }) {
                             {previewOrientation}
                           </span>
                           <div className="premium-screen-icon premium-screen-thumb">
-                            {renderLivePreviewMedia(
-                              screen,
-                              getDashboardActivePlaylist(screen)?.items?.[0],
-                              <Monitor size={24} />
-                            )}
+                            <UniversalPreview
+                              key={`${screen.clientId}-${screen.id}-${activePlaylist?.id || "none"}-${currentIndex}-${previewMedia?.preview || "empty"}`}
+                              item={previewMedia}
+                              className="screen-universal-preview"
+                              compact
+                              autoPlay
+                              fallbackIcon={<Monitor size={24} />}
+                            />
                           </div>
                         </div>
                         <span className={`premium-live-badge ${connection.className}`}>{connection.label}</span>
@@ -9866,15 +9891,9 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
   const availableTemplates = templates.filter((template) =>
     canUsePremiumTemplates || !isPremiumTemplate(template)
   );
-  const availableLegacyTemplates = availableTemplates.filter((template) => !isTemplateV2(template));
-  const availableV2Templates = availableTemplates.filter(isTemplateV2);
   const playbackMedia = mediaList.filter(isPlaybackMedia);
   const landscapeMedia = playbackMedia.filter((media) => getPreviewAspectClass(media) !== "portrait");
   const portraitMedia = playbackMedia.filter((media) => getPreviewAspectClass(media) === "portrait");
-  const landscapeTemplates = availableLegacyTemplates.filter((template) => getPreviewAspectClass(template) !== "portrait");
-  const portraitTemplates = availableLegacyTemplates.filter((template) => getPreviewAspectClass(template) === "portrait");
-  const landscapeV2Templates = availableV2Templates.filter((template) => getPreviewAspectClass(template) !== "portrait");
-  const portraitV2Templates = availableV2Templates.filter((template) => getPreviewAspectClass(template) === "portrait");
   const playlistLinkedScreens = screens.filter((screen) => (
     (editingPlaylist && screen.playlistId === editingPlaylist.id)
     || (form.scheduleEnabled && form.targetScreenIds.includes(screen.id))
@@ -9909,6 +9928,7 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
     const templateType = template.identity?.templateType || template.templateType || template.type;
     const dynamicPreparation = getDynamicPlaylistPreparation([{ templateType,published:template.published,draft:template.draft,dynamicTemplate:template.dynamicTemplate }], playlistLinkedScreens);
     const hasCompatibilityWarning = templateV2 && (dynamicPreparation.required ? dynamicPreparation.warningScreens.length > 0 : !templatesV2PlayerCapability.allowed);
+    if (templateV2) return <TemplateV2PlaylistPickerCard key={template.id} template={template} selected={isSelectedKey(getTemplateKey(template.id))} onToggle={toggleTemplate} typeLabel={getTemplateTypeLabel(template.type)} orientationLabel={getPreviewOrientationLabel(template)} hasCompatibilityWarning={hasCompatibilityWarning} loadWeather={loadTemplateV2Weather} loadNews={loadTemplateV2News} />;
     return (
       <button
         key={template.id}
@@ -9920,7 +9940,7 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
         }
         onClick={() => toggleTemplate(template.id)}
       >
-        {templateV2 ? <TemplateV2DynamicStage className={`playlist-preview-frame tpv2-picker-thumbnail ${template.orientation === "Retrato" ? "portrait" : "landscape"}`} template={template} config={template.published} orientation={template.orientation || "Paisagem"} mode="thumbnail" loadWeather={loadTemplateV2Weather} loadNews={loadTemplateV2News} /> : <TemplateScaledStage className={`playlist-preview-frame legacy-template-thumbnail ${template.orientation === "Retrato" ? "portrait" : "landscape"}`} orientation={template.orientation || "Paisagem"}><LegacyTemplateVisualPreview template={template} compact={false} /></TemplateScaledStage>}
+        <TemplateScaledStage className={`playlist-preview-frame legacy-template-thumbnail ${template.orientation === "Retrato" ? "portrait" : "landscape"}`} orientation={template.orientation || "Paisagem"}><LegacyTemplateVisualPreview template={template} compact={false} /></TemplateScaledStage>
 
         <strong>{template.name}</strong>
 
@@ -10269,47 +10289,7 @@ function ClientPlaylistsPage({ client, access = getClientPlanAccess(client), isA
             </div>
           )}
 
-          <div className="media-selector grouped">
-            {availableTemplates.length === 0 ? (
-              <div className="empty-library">
-                Cadastre templates simples primeiro na aba Templates.
-              </div>
-            ) : (
-              <>
-                <div className="preview-library-group">
-                  <h4>Templates Paisagem</h4>
-                  <div className="preview-library-grid template-library-grid">
-                    {landscapeTemplates.length > 0 ? (
-                      landscapeTemplates.map(renderSelectableTemplateCard)
-                    ) : (
-                      <div className="empty-library compact">Nenhum template paisagem.</div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="preview-library-group">
-                  <h4>Templates Retrato</h4>
-                  <div className="preview-library-grid template-library-grid">
-                    {portraitTemplates.length > 0 ? (
-                      portraitTemplates.map(renderSelectableTemplateCard)
-                    ) : (
-                      <div className="empty-library compact">Nenhum template retrato.</div>
-                    )}
-                  </div>
-                </div>
-                {availableV2Templates.length > 0 && <>
-                  <div className="preview-library-group">
-                    <h4>Templates V2 · Paisagem</h4>
-                    <div className="preview-library-grid template-library-grid">{landscapeV2Templates.length ? landscapeV2Templates.map(renderSelectableTemplateCard) : <div className="empty-library compact">Nenhum Template V2 paisagem publicado.</div>}</div>
-                  </div>
-                  <div className="preview-library-group">
-                    <h4>Templates V2 · Retrato</h4>
-                    <div className="preview-library-grid template-library-grid">{portraitV2Templates.length ? portraitV2Templates.map(renderSelectableTemplateCard) : <div className="empty-library compact">Nenhum Template V2 retrato publicado.</div>}</div>
-                  </div>
-                </>}
-              </>
-            )}
-          </div>
+          <PlaylistTemplateGroups templates={availableTemplates} orientation={form.orientation} isV2={isTemplateV2} isCompatible={isOrientationCompatible} aspectClass={getPreviewAspectClass} renderCard={renderSelectableTemplateCard} />
 
           {form.selectedMediaIds.length > 0 && (
             <div className="playlist-order-list">
@@ -11015,7 +10995,7 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
   }
 
   async function sendPlaylistNavigationCommand(screen, direction) {
-    const command = getPlaylistNavigationCommand(direction, screen);
+    const command = getPlaylistNavigationCommand(direction, { ...screen, clientId: client.id });
     if (!command || remoteNavigationPendingRef.current.has(screen.id)) return;
     remoteNavigationPendingRef.current.add(screen.id);
     try {
@@ -11230,7 +11210,7 @@ function ClientScreensPage({ client, access = getClientPlanAccess(client), isAdm
                 }
               : activeItem;
             const previewIndexLabel = activePlaylist?.items?.length ? currentIndex + 1 : screen.nowPlayingIndex;
-            const navigationCapability = getPlaylistNavigationCapability(screen);
+            const navigationCapability = getPlaylistNavigationCapability({ ...screen, clientId: client.id });
 
             return (
               <div className="media-card" key={screen.id}>

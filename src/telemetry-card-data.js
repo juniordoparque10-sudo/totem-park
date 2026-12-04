@@ -1,4 +1,4 @@
-import { isBasicTelemetry, basicReportedVersion } from "./portal-basic-telemetry.js";
+import { isBasicTelemetry, isBasicIdentityValid, basicReportedVersion } from "./portal-basic-telemetry.js";
 import { isOperationalHeartbeatFresh } from "./operational-telemetry.js";
 
 const SOURCE_GROUPS = Object.freeze({
@@ -108,15 +108,34 @@ export function isCurrentTelemetryScreen(screen = {}) {
   return screen.portalStatus === "ONLINE";
 }
 
+function operationalTimestampMs(value) {
+  if (typeof value?.toMillis === "function") return value.toMillis();
+  if (typeof value?.seconds === "number") return value.seconds * 1000 + Number(value.nanoseconds || 0) / 1000000;
+  if (typeof value === "number") return value;
+  return Date.parse(value || "");
+}
+
 function getReportedSourceGroup(screen = {}) {
-  if (isBasicTelemetry(screen.telemetry)) {
-    return SOURCE_GROUPS.UNKNOWN;
+  const basic = isBasicTelemetry(screen.telemetry);
+
+  if (basic) {
+    if (!isBasicIdentityValid(screen)) return SOURCE_GROUPS.UNKNOWN;
+
+    const startedAt = operationalTimestampMs(screen.telemetry?.session?.startedAt);
+    const reportedAt = operationalTimestampMs(screen.lastMediaUpdateAt);
+
+    if (!Number.isFinite(startedAt) ||
+        !Number.isFinite(reportedAt) ||
+        startedAt <= 0 ||
+        reportedAt < startedAt) {
+      return SOURCE_GROUPS.UNKNOWN;
+    }
   }
 
   const raw = String(
     screen.currentMediaSource ||
-    screen.telemetry?.current?.currentMediaSource ||
-    screen.telemetry?.current?.mediaSource ||
+    (basic ? "" : screen.telemetry?.current?.currentMediaSource) ||
+    (basic ? "" : screen.telemetry?.current?.mediaSource) ||
     ""
   ).trim().toUpperCase();
 
@@ -172,7 +191,7 @@ export function getPlaybackPresentation(screen = {}) {
   const reported = getReportedSourceGroup(screen);
 
   const template = rawType.includes("TEMPLATE")
-    || (!basic && reported.key === "template");
+    || reported.key === "template";
 
   const source = reported.key === "template"
     ? SOURCE_GROUPS.UNKNOWN
@@ -291,6 +310,29 @@ export function aggregateSchema4Traffic(screens = []) {
   return totals;
 }
 
+export function getReportedCacheStatus(screen = {}) {
+  if (isBasicTelemetry(screen.telemetry) && !isBasicIdentityValid(screen)) return "";
+
+  const status = String(screen.cacheStatus || "").trim().toLowerCase();
+  return ["pronto", "preparando", "parcial", "erro"].includes(status) ? status : "";
+}
+
+export function getReportedCacheCounts(screen = {}) {
+  if (!getReportedCacheStatus(screen)) return null;
+
+  const valid = (value) =>
+    value !== null && value !== undefined &&
+    String(value).trim() !== "" &&
+    Number.isInteger(Number(value)) && Number(value) >= 0;
+
+  if (!valid(screen.cachedItems) || !valid(screen.totalCacheableItems)) return null;
+
+  return {
+    cached: Number(screen.cachedItems),
+    total: Number(screen.totalCacheableItems),
+  };
+}
+
 export function getTelemetryCardData(screens = [], now = Date.now()) {
   let activeTimeMs = 0;
   let activeScreens = 0;
@@ -306,9 +348,9 @@ export function getTelemetryCardData(screens = [], now = Date.now()) {
       && isCurrentTelemetryScreen(screen) && isOperationalHeartbeatFresh(screen.telemetry, now)) {
       activeTimeMs += Math.max(0, active); activeScreens += 1;
     }
-    const cacheStatus = String(screen?.cacheStatus || "").toLowerCase();
+    const cacheStatus = getReportedCacheStatus(screen);
     const cached = Number(screen?.cachedItems);
-    if (!isBasicTelemetry(screen?.telemetry) && ["pronto", "preparando", "parcial", "erro"].includes(cacheStatus) && screen?.cachedItems != null && Number.isFinite(cached)) {
+    if (cacheStatus && screen?.cachedItems != null && String(screen.cachedItems).trim() !== "" && Number.isFinite(cached) && cached >= 0) {
       cacheItems += Math.max(0, cached); cacheScreens += 1;
       if (!isCurrentTelemetryScreen(screen)) cacheOfflineScreens += 1;
     }

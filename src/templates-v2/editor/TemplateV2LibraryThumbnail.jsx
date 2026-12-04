@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SPORTS_PREMIUM_TYPE } from "../schema";
 import TemplateV2DynamicStage from "./TemplateV2DynamicStage";
 import TemplateV2ScaledStage from "./TemplateV2ScaledStage";
+import "./template-card-density.css";
 
 function hasTemplateV2NewsTicker(template, config = {}) {
   const type = template?.identity?.templateType || template?.templateType || "";
@@ -10,7 +11,7 @@ function hasTemplateV2NewsTicker(template, config = {}) {
   return config.modules?.news?.enabled === true;
 }
 
-export default function TemplateV2LibraryThumbnail({ template, config, orientation, loadWeather, loadNews }) {
+export default function TemplateV2LibraryThumbnail({ template, config, orientation, loadWeather, loadNews, className = "tpv2-created-thumbnail" }) {
   const rootRef = useRef(null);
   const [isVisible, setIsVisible] = useState(() => typeof globalThis.IntersectionObserver !== "function");
   const hasTicker = hasTemplateV2NewsTicker(template, config);
@@ -24,8 +25,8 @@ export default function TemplateV2LibraryThumbnail({ template, config, orientati
     return () => observer.disconnect();
   }, [hasTicker]);
 
-  const stageProps = { className:"tpv2-created-thumbnail", template, config, orientation, mode:"thumbnail" };
-  return <div ref={rootRef} className={`tpv2-library-live-thumbnail ${isVisible && hasTicker ? "is-visible" : ""}`}>
+  const stageProps = { className, template, config, orientation, mode:"thumbnail" };
+  return <div ref={rootRef} className={`tpv2-library-live-thumbnail tpv2-deferred-thumbnail ${isVisible && hasTicker ? "is-visible" : ""}`}>
     {isVisible && hasTicker
       ? <TemplateV2DynamicStage {...stageProps} loadWeather={loadWeather} loadNews={loadNews}/>
       : hasTicker
