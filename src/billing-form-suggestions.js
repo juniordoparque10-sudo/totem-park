@@ -1,9 +1,9 @@
 const PLAN_MONTHLY_PRICES = Object.freeze({
   demonstracao: 0,
   start: 49.9,
-  business: 99,
-  professional: 199,
-  enterprise: 299,
+  business: 99.9,
+  professional: 199.9,
+  enterprise: 299.9,
 });
 
 function normalizePlan(value) {
